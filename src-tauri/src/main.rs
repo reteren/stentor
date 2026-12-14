@@ -6,6 +6,7 @@ mod autostart;
 mod commands;
 mod hotkey;
 mod tray;
+mod uninstall;
 mod window;
 
 use std::path::Path;
@@ -23,6 +24,14 @@ fn main() {
             if let Ok(pid) = pid.parse() {
                 let _ = restore_after_exit(pid, Path::new(recovery_file));
             }
+            return;
+        }
+    }
+    let context = tauri::generate_context!();
+    if let [flag] = args.as_slice() {
+        // From the installer, while no Stentor window may be shown.
+        if flag == uninstall::CLOSE_FLAG || flag == uninstall::UNINSTALL_FLAG {
+            uninstall::run(flag, &context.config().identifier, &context.package_info().name);
             return;
         }
     }
@@ -94,7 +103,7 @@ fn main() {
             }
             _ => {}
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to start Stentor")
         .run(|app, event| match event {
             // Without a window the program goes on in the tray. Quit has a code.

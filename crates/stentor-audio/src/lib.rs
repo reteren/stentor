@@ -16,7 +16,7 @@ mod sessions;
 
 pub use boost::{BoostStats, BoostStream, Supervision};
 pub use error::AudioError;
-pub use guard::restore_after_exit;
+pub use guard::{restore_after_exit, stop_mixers};
 pub use mixer::{DeviceState, Mixer, MixerEvent, MixerState, ProgramState};
 pub use process_tree::{capture_roots, in_tree, parent_map};
 pub use program_info::{program_icon, program_name, ICON_SIZE};

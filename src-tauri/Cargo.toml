@@ -19,3 +19,6 @@ serde_json.workspace = true
 stentor-audio.workspace = true
 stentor-core.workspace = true
 windows-registry = "0.6"
+
+[dev-dependencies]
+tempfile.workspace = true
