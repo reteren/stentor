@@ -1,5 +1,8 @@
 use std::collections::VecDeque;
 
+/// Frames blended when a piece is cut out: 2.5 ms at 48 kHz.
+const FADE: usize = 120;
+
 /// Samples waiting between capture and playback. Interleaved stereo.
 ///
 /// Playback starts once `target` frames are waiting. More than `max` frames
@@ -47,6 +50,26 @@ impl PlayQueue {
         len / 2
     }
 
+    /// Frames to wait for at the next start.
+    pub fn set_target(&mut self, frames: usize) {
+        self.target = frames * 2;
+    }
+
+    /// Drops up to `frames` of the oldest sound, blending over the cut.
+    pub fn skip(&mut self, frames: usize) {
+        let frames = frames.min(self.frames().saturating_sub(FADE));
+        if frames == 0 {
+            return;
+        }
+        for i in 0..FADE * 2 {
+            let share = (i / 2) as f32 / FADE as f32;
+            let old = self.samples[i];
+            let new = &mut self.samples[frames * 2 + i];
+            *new = old + (*new - old) * share;
+        }
+        self.samples.drain(..frames * 2);
+    }
+
     pub fn is_playing(&self) -> bool {
         self.playing
     }
@@ -57,9 +80,95 @@ impl PlayQueue {
     }
 }
 
+/// Notices delay that playback does not need.
+///
+/// The level right before each packet is the reserve against a late packet. If
+/// it never falls to `needed` for a while, the rest only adds delay.
+pub struct DelayWatch {
+    needed: usize,
+    window: u32,
+    seen: u32,
+    lowest: usize,
+}
+
+impl DelayWatch {
+    pub fn new(needed_frames: usize, window_packets: u32) -> Self {
+        Self { needed: needed_frames, window: window_packets, seen: 0, lowest: usize::MAX }
+    }
+
+    pub fn set_needed(&mut self, frames: usize) {
+        self.needed = frames;
+    }
+
+    /// Call before every packet. Returns the frames to skip, usually 0.
+    pub fn observe(&mut self, level_frames: usize) -> usize {
+        self.lowest = self.lowest.min(level_frames);
+        self.seen += 1;
+        if self.seen < self.window {
+            return 0;
+        }
+        let surplus = self.lowest.saturating_sub(self.needed);
+        self.seen = 0;
+        self.lowest = usize::MAX;
+        surplus
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn larger_target_applies_to_the_next_start() {
+        let mut queue = PlayQueue::new(1, 16);
+        queue.set_target(3);
+        queue.push(&frames(0..2));
+        assert_eq!(queue.pull(&mut [0.0; 4]), 0);
+        queue.push(&frames(2..3));
+        assert_eq!(queue.pull(&mut [0.0; 4]), 2);
+    }
+
+    #[test]
+    fn larger_reserve_is_no_surplus() {
+        let mut watch = DelayWatch::new(0, 1);
+        assert_eq!(watch.observe(480), 480);
+        watch.set_needed(480);
+        assert_eq!(watch.observe(480), 0);
+    }
+
+    #[test]
+    fn steady_surplus_is_reported_once_per_window() {
+        let mut watch = DelayWatch::new(480, 3);
+        assert_eq!([960, 970, 980].map(|l| watch.observe(l)), [0, 0, 480]);
+        assert_eq!([480, 960, 960].map(|l| watch.observe(l)), [0, 0, 0]);
+        assert_eq!([0, 960, 960].map(|l| watch.observe(l)), [0, 0, 0]);
+        assert_eq!([500, 960, 960].map(|l| watch.observe(l)), [0, 0, 20]);
+    }
+
+    #[test]
+    fn skip_removes_frames_without_a_jump() {
+        let mut queue = PlayQueue::new(1, 1000);
+        // A slow ramp: skipping 400 frames would jump by 0.4 without the fade.
+        let ramp: Vec<f32> = (0..1000).flat_map(|i| [i as f32 / 1000.0; 2]).collect();
+        queue.push(&ramp);
+        queue.skip(400);
+        assert_eq!(queue.frames(), 600);
+        let mut out = vec![0.0; 1200];
+        queue.pull(&mut out);
+        assert!(out[0] < 0.01, "{}", out[0]);
+        assert!(out.chunks_exact(2).zip(out[2..].chunks_exact(2)).all(|(a, b)| (b[0] - a[0]).abs() < 0.01));
+        assert_eq!(out[1198], 0.999);
+    }
+
+    #[test]
+    fn skip_never_empties_a_short_queue() {
+        let mut queue = PlayQueue::new(1, 1000);
+        queue.push(&frames(0..FADE as u32 + 10));
+        queue.skip(500);
+        assert_eq!(queue.frames(), FADE);
+        queue.skip(500);
+        assert_eq!(queue.frames(), FADE);
+    }
 
     fn frames(range: std::ops::Range<u32>) -> Vec<f32> {
         range.flat_map(|i| [i as f32, i as f32]).collect()

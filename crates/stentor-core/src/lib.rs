@@ -13,4 +13,4 @@ pub use gain::{plan_volume, VolumePlan, BOOST_SESSION_VOLUME, MAX_VOLUME};
 pub use gain_ramp::GainRamp;
 pub use leak_guard::LeakGuard;
 pub use limiter::Limiter;
-pub use play_queue::PlayQueue;
+pub use play_queue::{DelayWatch, PlayQueue};

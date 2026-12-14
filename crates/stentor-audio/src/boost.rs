@@ -3,7 +3,7 @@ use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use stentor_core::{GainRamp, LeakGuard, Limiter, PlayQueue, BOOST_SESSION_VOLUME};
+use stentor_core::{DelayWatch, GainRamp, LeakGuard, Limiter, PlayQueue, BOOST_SESSION_VOLUME};
 use wasapi::{
     AudioCaptureClient, AudioClient, AudioRenderClient, DeviceEnumerator, Direction, Handle, SampleType,
     StreamMode, WaveFormat,
@@ -27,9 +27,6 @@ const FRAME_BYTES: usize = 8;
 const CEILING: f32 = 0.98;
 /// 10 ms.
 const PERIOD: usize = RATE as usize / 100;
-/// Frames that must wait before playback starts. One period is not enough: the
-/// device takes it before the next captured packet arrives (`docs/RESEARCH.md`).
-const QUEUE_TARGET: usize = PERIOD * 2;
 /// More than 40 ms waiting is only delay.
 const QUEUE_MAX: usize = PERIOD * 4;
 /// Frames to keep in the device buffer.
@@ -273,7 +270,7 @@ impl Streams {
             render_client,
             bytes: vec![0; MAX_PACKET * FRAME_BYTES],
             samples: vec![0.0; MAX_PACKET * 2],
-            queue: PlayQueue::new(QUEUE_TARGET, QUEUE_MAX),
+            queue: PlayQueue::new(PERIOD, QUEUE_MAX),
         })
     }
 
@@ -284,15 +281,24 @@ impl Streams {
         let mut guard = LeakGuard::new(RATE, BOOST_SESSION_VOLUME);
         let mut ramp = GainRamp::new(RATE);
         let mut limiter = Limiter::new(RATE, CEILING);
+        let mut delay = DelayWatch::new(0, 100);
         let mut dry_since: Option<Instant> = None;
-        let events: [HANDLE; 2] = [self.capture_event.as_handle(), self.render_event.as_handle()];
+        // Sound handed to the device at the last wake, in frames.
+        let mut ahead = 0;
+        let events: [HANDLE; 2] = [self.render_event.as_handle(), self.capture_event.as_handle()];
 
         self.capture_client.start_stream()?;
         self.render_client.start_stream()?;
         while !shared.stop.load(Relaxed) && !self.source_exited() {
             // SAFETY: both events live as long as `self`.
-            if unsafe { WaitForMultipleObjects(&events, false, 100) } == WAIT_FAILED {
+            let woken_by = unsafe { WaitForMultipleObjects(&events, false, 100) };
+            if woken_by == WAIT_FAILED {
                 return Err(windows::core::Error::from_thread().into());
+            }
+            // The device has just taken one period. Having less than that is a gap.
+            if woken_by == WAIT_OBJECT_0 && self.queue.is_playing() && ahead < PERIOD {
+                self.queue.pause();
+                dry_since = Some(Instant::now());
             }
 
             while self.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
@@ -309,9 +315,17 @@ impl Streams {
                 }
                 ramp.process(block, f32::from_bits(shared.gain_bits.load(Relaxed)));
                 limiter.process(block);
+                let reserve = self.queue.frames() + self.render_client.get_current_padding()? as usize;
+                let surplus = delay.observe(reserve);
                 self.queue.push(block);
+                self.queue.skip(surplus);
+                // A longer gap means that the program itself paused.
                 if dry_since.take().is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
                     shared.underruns.fetch_add(1, Relaxed);
+                    // Packets come too close to the device period, or too late:
+                    // keep one period in reserve from now on.
+                    self.queue.set_target(PERIOD * 2);
+                    delay.set_needed(PERIOD);
                 }
             }
 
@@ -323,11 +337,8 @@ impl Streams {
                 raw.copy_from_slice(&sample.to_le_bytes());
             }
             self.render.write_to_device(&self.bytes[..frames * FRAME_BYTES], None)?;
-            if waiting == 0 && frames == 0 && self.queue.is_playing() {
-                self.queue.pause();
-                dry_since = Some(Instant::now());
-            }
-            shared.queued.store((self.queue.frames() + waiting + frames) as u32, Relaxed);
+            ahead = waiting + frames;
+            shared.queued.store((self.queue.frames() + ahead) as u32, Relaxed);
         }
         self.capture_client.stop_stream()?;
         self.render_client.stop_stream()?;

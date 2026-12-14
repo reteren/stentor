@@ -8,34 +8,19 @@
 
 mod common;
 
-use std::collections::VecDeque;
 use std::process::Child;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use stentor_audio::{list_sessions, set_session_state, BoostStream, Recovery, SessionInfo, Supervision};
+use common::{render_client, session_of, Recorder, Res, Source};
+use stentor_audio::{set_session_state, BoostStream, Recovery, SessionInfo, Supervision};
 use stentor_core::{plan_volume, BOOST_SESSION_VOLUME};
-use wasapi::{initialize_mta, AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
-use windows::core::GUID;
-use windows::Win32::Media::Audio::ISimpleAudioVolume;
+use wasapi::initialize_mta;
 
-type Res<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
+/// Volume of everything the check plays itself.
+const SAFE_OUTPUT: f32 = 0.01;
 /// Loud enough for the leak guard to notice at full session volume.
 const TONE_PEAK: f32 = 0.004;
-const SAFE_OUTPUT: f32 = 0.01;
-
-fn format() -> WaveFormat {
-    WaveFormat::new(32, 32, SampleType::Float, 48_000, 2, None)
-}
-
-fn render_client() -> Res<AudioClient> {
-    let mut client = DeviceEnumerator::new()?.get_default_device(Direction::Render)?.get_iaudioclient()?;
-    let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 200_000 };
-    client.initialize_client(&format(), Direction::Render, mode, None)?;
-    Ok(client)
-}
-
 fn play() -> Res {
     let client = render_client()?;
     let event = client.set_get_eventhandle()?;
@@ -55,53 +40,21 @@ fn play() -> Res {
     }
 }
 
-fn session_of(child: &Child) -> Res<SessionInfo> {
-    for _ in 0..50 {
-        sleep(Duration::from_millis(100));
-        if let Some(session) = list_sessions(None)?.into_iter().find(|s| s.pid == child.id()) {
-            return Ok(session);
-        }
-    }
-    Err("the tone has no audio session".into())
-}
-
 fn tone() -> Res<(Child, SessionInfo)> {
     let child = common::spawn_player()?;
     let session = session_of(&child)?;
     Ok((child, session))
 }
 
-/// Records this process and, unavoidably, its child.
-struct Recorder {
-    client: AudioClient,
-    capture: wasapi::AudioCaptureClient,
+/// Loudest recorded sample since the last call, scaled back to what would be heard.
+fn heard(recorder: &Recorder) -> Res<f32> {
+    Ok(recorder.read()?.iter().fold(0.0f32, |m, s| m.max(s.abs())) / SAFE_OUTPUT)
 }
 
-impl Recorder {
-    fn start() -> Res<Self> {
-        let mut client = AudioClient::new_application_loopback_client(std::process::id(), true)?;
-        let mode = StreamMode::PollingShared { autoconvert: true, buffer_duration_hns: 10_000_000 };
-        // Its own session, or the 1 % would apply twice.
-        let session = GUID::from_u128(0x7e15c0a4_2d3b_4f96_8c61_a90b54de1f38);
-        client.initialize_client(&format(), Direction::Capture, mode, Some(session))?;
-        let capture = client.get_audiocaptureclient()?;
-        client.start_stream()?;
-        Ok(Self { client, capture })
-    }
-
-    /// Peak since the last call, scaled back to what would be heard.
-    fn peak(&self) -> Res<f32> {
-        let mut queue = VecDeque::new();
-        while self.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
-            self.capture.read_from_device_to_deque(&mut queue)?;
-        }
-        let bytes: Vec<u8> = queue.into();
-        let peak = bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).abs())
-            .fold(0.0, f32::max);
-        Ok(peak / SAFE_OUTPUT)
-    }
+/// Pieces of 2 ms that are clearly quieter than the tone: gaps in the copy.
+fn gaps(samples: &[f32]) -> usize {
+    let quiet = |piece: &&[f32]| piece.iter().all(|s| s.abs() / SAFE_OUTPUT < TONE_PEAK);
+    samples.chunks_exact(96 * 2).filter(quiet).count()
 }
 
 /// Supervises for a while and returns the last state and the loudest output.
@@ -116,7 +69,7 @@ fn watch(
     loop {
         sleep(Duration::from_millis(100));
         let state = stream.supervise(recovery)?;
-        peak = peak.max(recorder.peak()?);
+        peak = peak.max(heard(recorder)?);
         if state != Supervision::Running || start.elapsed() > time {
             return Ok((state, peak));
         }
@@ -132,13 +85,7 @@ fn main() -> Res {
     if common::is_player() {
         return play();
     }
-    // All streams of this process share one session, so this also covers the boost.
-    let holder = render_client()?;
-    // SAFETY: the client is initialized; a null event context is allowed.
-    unsafe {
-        let own: ISimpleAudioVolume = holder.as_iaudioclient().GetService()?;
-        own.SetMasterVolume(SAFE_OUTPUT, std::ptr::null())?;
-    }
+    let _holder = common::hold_own_output(SAFE_OUTPUT)?;
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("recovery.json");
     let mut recovery = Recovery::open(&path)?;
@@ -147,26 +94,35 @@ fn main() -> Res {
     let (mut child, session) = tone()?;
     // The child shares the exe with this process, so Windows gave it our 1 %.
     set_session_state(&session.device_id, &session.instance_id, 0.8, false)?;
-    let recorder = Recorder::start()?;
+    let recorder = Recorder::start(Source::Own)?;
     let mut stream = BoostStream::start(&session.device_id, session.pid, gain, &mut recovery)?;
     sleep(Duration::from_millis(300));
     // Everything recorded while the original was still at full volume.
-    let _ = recorder.peak()?;
-    let (state, peak) = watch(&mut stream, &mut recovery, &recorder, Duration::from_secs(10))?;
+    let _ = heard(&recorder)?;
+    let (state, peak) = watch(&mut stream, &mut recovery, &recorder, Duration::from_secs(2))?;
+    let _ = recorder.read()?;
+    let before = stream.stats().underruns;
+    sleep(Duration::from_secs(10));
+    let sound = recorder.read()?;
     let stats = stream.stats();
+    let (gaps, underruns) = (gaps(&sound), stats.underruns - before);
     report(
         "boost to 200 %",
         state == Supervision::Running && (peak - TONE_PEAK * 2.0).abs() < 0.001,
         format!("peak {peak:.4}, expected {:.4}, {stats:?}", TONE_PEAK * 2.0),
     );
-    report("no underruns", stats.underruns == 0, format!("{} in 10 s", stats.underruns));
+    report(
+        "no gaps",
+        gaps == 0 && sound.len() > 48_000 * 2 * 9,
+        format!("{gaps} in {} frames, {underruns} underruns", sound.len() / 2),
+    );
 
     // The Windows mixer moves the slider of the boosted program.
     set_session_state(&session.device_id, &session.instance_id, 0.9, false)?;
     sleep(Duration::from_millis(500));
     let leaks = stream.stats().leaks;
     // The original itself is in the recording at 0.0036, which the scaling turns into 0.36.
-    let peak = recorder.peak()?;
+    let peak = heard(&recorder)?;
     report(
         "outside change is silenced",
         leaks > stats.leaks && peak < 0.38,
@@ -233,6 +189,5 @@ fn main() -> Res {
     report("recovery covers the rest", right_after_recovery == 10, format!("{right_after_recovery} of 10"));
     child.kill()?;
     child.wait()?;
-    recorder.client.stop_stream()?;
     Ok(())
 }

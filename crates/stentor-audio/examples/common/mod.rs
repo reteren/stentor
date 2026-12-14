@@ -1,11 +1,34 @@
 //! Shared by the examples that start themselves as a child player.
 
+#![allow(dead_code)] // Every example uses its own part.
+
+use std::collections::VecDeque;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::{sleep, JoinHandle};
+use std::time::Duration;
 
-/// Starts this program again as a player. It cannot outlive the caller.
+use stentor_audio::{list_sessions, SessionInfo};
+use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
+use windows::core::GUID;
+use windows::Win32::Media::Audio::ISimpleAudioVolume;
+
+pub type Res<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Starts a copy of this program as a player. It cannot outlive the caller.
+///
+/// A copy, because Windows remembers volumes per exe and would mix up the
+/// player with the check itself.
 pub fn spawn_player() -> std::io::Result<Child> {
-    Command::new(std::env::current_exe()?).arg("play").stdin(Stdio::piped()).spawn()
+    let check = std::env::current_exe()?;
+    let name = check.file_stem().unwrap_or_default().to_string_lossy();
+    let player = check.with_file_name(format!("{name}-player.exe"));
+    if std::fs::metadata(&player).and_then(|m| m.modified()).ok() < std::fs::metadata(&check)?.modified().ok()
+    {
+        std::fs::copy(&check, &player)?;
+    }
+    Command::new(player).arg("play").stdin(Stdio::piped()).spawn()
 }
 
 /// Whether this process is the player. If so, it exits as soon as the parent
@@ -19,4 +42,105 @@ pub fn is_player() -> bool {
         });
     }
     player
+}
+
+pub fn format() -> WaveFormat {
+    WaveFormat::new(32, 32, SampleType::Float, 48_000, 2, None)
+}
+
+/// The long buffer keeps the player itself from running dry.
+pub fn render_client() -> Res<AudioClient> {
+    let mut client = DeviceEnumerator::new()?.get_default_device(Direction::Render)?.get_iaudioclient()?;
+    let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 2_000_000 };
+    client.initialize_client(&format(), Direction::Render, mode, None)?;
+    Ok(client)
+}
+
+pub fn session_of(child: &Child) -> Res<SessionInfo> {
+    for _ in 0..50 {
+        sleep(Duration::from_millis(100));
+        if let Some(session) = list_sessions(None)?.into_iter().find(|s| s.pid == child.id()) {
+            return Ok(session);
+        }
+    }
+    Err("the tone has no audio session".into())
+}
+
+/// Holds the output of this process at `volume` while the client lives, so that
+/// a failure cannot be loud.
+/// All streams of a process share one session, so this covers the boost too.
+pub fn hold_own_output(volume: f32) -> Res<AudioClient> {
+    let client = render_client()?;
+    // SAFETY: the client is initialized; a null event context is allowed.
+    unsafe {
+        let own: ISimpleAudioVolume = client.as_iaudioclient().GetService()?;
+        own.SetMasterVolume(volume, std::ptr::null())?;
+    }
+    Ok(client)
+}
+
+/// What a [`Recorder`] hears.
+#[derive(Clone, Copy)]
+pub enum Source {
+    /// This process and, unavoidably, its child.
+    Own,
+    /// Everything the default output plays. Stays in memory only.
+    Device,
+}
+
+/// Reads in its own thread: the capture buffer is short, and a late reader
+/// loses sound.
+pub struct Recorder {
+    samples: Arc<Mutex<Vec<f32>>>,
+    thread: JoinHandle<()>,
+}
+
+impl Recorder {
+    pub fn start(source: Source) -> Res<Self> {
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let thread = std::thread::spawn({
+            let samples = samples.clone();
+            move || record(source, &samples, &ready_tx).expect("recording failed")
+        });
+        ready_rx.recv()?;
+        Ok(Self { samples, thread })
+    }
+
+    /// Interleaved stereo recorded since the last call.
+    pub fn read(&self) -> Res<Vec<f32>> {
+        if self.thread.is_finished() {
+            return Err("recording failed".into());
+        }
+        Ok(std::mem::take(&mut *self.samples.lock().unwrap()))
+    }
+}
+
+fn record(source: Source, samples: &Mutex<Vec<f32>>, ready: &mpsc::Sender<()>) -> Res {
+    wasapi::initialize_mta().ok()?;
+    let mut client = match source {
+        Source::Own => AudioClient::new_application_loopback_client(std::process::id(), true)?,
+        Source::Device => {
+            DeviceEnumerator::new()?.get_default_device(Direction::Render)?.get_iaudioclient()?
+        }
+    };
+    let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
+    // Its own session, or the held volume would apply twice.
+    let session = GUID::from_u128(0x7e15c0a4_2d3b_4f96_8c61_a90b54de1f38);
+    client.initialize_client(&format(), Direction::Capture, mode, Some(session))?;
+    let event = client.set_get_eventhandle()?;
+    let capture = client.get_audiocaptureclient()?;
+    client.start_stream()?;
+    ready.send(())?;
+    let mut queue = VecDeque::new();
+    loop {
+        // A timeout only means silence.
+        let _ = event.wait_for_event(100);
+        while capture.get_next_packet_size()?.unwrap_or(0) > 0 {
+            capture.read_from_device_to_deque(&mut queue)?;
+        }
+        let bytes: Vec<u8> = queue.drain(..).collect();
+        let new = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        samples.lock().unwrap().extend(new);
+    }
 }
