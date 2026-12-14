@@ -1,0 +1,33 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// User settings, kept in `settings.json`. Unknown and missing fields are fine,
+/// so old and new versions can read each other's file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Opens and hides the mixer.
+    pub hotkey: String,
+    /// Output device the mixer shows; `None` follows the Windows default.
+    pub device: Option<String>,
+    /// Volumes above 100 % by program. Windows itself remembers the lower ones.
+    pub boosts: BTreeMap<String, f32>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { hotkey: "Ctrl+J".into(), device: None, boosts: BTreeMap::new() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_file_is_completed_with_defaults() {
+        let settings: Settings = serde_json::from_str(r#"{ "device": "x", "future": 1 }"#).unwrap();
+        assert_eq!(settings, Settings { device: Some("x".into()), ..Settings::default() });
+    }
+}

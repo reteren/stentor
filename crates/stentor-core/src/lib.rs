@@ -3,14 +3,20 @@
 //! Nothing here may depend on Windows audio, Tauri or any other UI, so the
 //! same code serves the web version and the later Slint version.
 
+mod channel;
 mod gain;
 mod gain_ramp;
+mod json_file;
 mod leak_guard;
 mod limiter;
 mod play_queue;
+mod settings;
 
+pub use channel::{Channel, Step};
 pub use gain::{plan_volume, VolumePlan, BOOST_SESSION_VOLUME, MAX_VOLUME};
 pub use gain_ramp::GainRamp;
+pub use json_file::{load_json, save_json};
 pub use leak_guard::LeakGuard;
 pub use limiter::Limiter;
 pub use play_queue::{DelayWatch, PlayQueue};
+pub use settings::Settings;

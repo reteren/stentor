@@ -1,10 +1,8 @@
-use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use stentor_core::BOOST_SESSION_VOLUME;
+use stentor_core::{load_json, save_json, BOOST_SESSION_VOLUME};
 
 use crate::{list_sessions, set_session_state, AudioError, SessionInfo};
 
@@ -29,18 +27,7 @@ impl Recovery {
     /// Reads the file. A missing file means nothing to restore; an unreadable
     /// one is kept next to it as `.bad`.
     pub fn open(path: &Path) -> Result<Self, AudioError> {
-        let entries = match fs::read(path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(entries) => entries,
-                Err(_) => {
-                    fs::rename(path, path.with_extension("json.bad"))?;
-                    Vec::new()
-                }
-            },
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e.into()),
-        };
-        Ok(Self { path: path.to_owned(), entries })
+        Ok(Self { path: path.to_owned(), entries: load_json(path)? })
     }
 
     pub fn entries(&self) -> &[RecoveryEntry] {
@@ -111,15 +98,7 @@ impl Recovery {
         if entries == self.entries {
             return Ok(());
         }
-        if let Some(folder) = self.path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let temporary = self.path.with_extension("json.tmp");
-        let mut file = File::create(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(&entries).map_err(std::io::Error::from)?)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, &self.path)?;
+        save_json(&self.path, &entries)?;
         self.entries = entries;
         Ok(())
     }
