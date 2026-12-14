@@ -8,14 +8,14 @@ use stentor_core::BOOST_SESSION_VOLUME;
 
 use crate::{list_sessions, set_session_state, AudioError, SessionInfo};
 
-/// The volume a session had before Stentor changed it.
+/// The volume a session had before Stentor changed it. Mute is not saved because
+/// Stentor does not change it while boosting.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecoveryEntry {
     pub exe: PathBuf,
     pub device_id: String,
     pub instance_id: String,
     pub volume: f32,
-    pub muted: bool,
 }
 
 /// Volumes that must be given back, mirrored to a file on every change so that
@@ -83,10 +83,27 @@ impl Recovery {
             let found = sessions_to_restore(entry, &sessions)
                 .ok_or_else(|| AudioError::SessionNotFound(entry.instance_id.clone()))?;
             for session in found {
-                set_session_state(&session.device_id, &session.instance_id, entry.volume, entry.muted)?;
+                set_session_state(&session.device_id, &session.instance_id, entry.volume, session.muted)?;
             }
             Ok(())
         })
+    }
+
+    /// Gives the volumes back to exactly these sessions. Entries of sessions that
+    /// are gone stay, as in [`restore_running`](Self::restore_running).
+    pub(crate) fn restore_sessions(&mut self, instance_ids: &[String]) -> Result<(), AudioError> {
+        for id in instance_ids {
+            let Some(entry) = self.entries.iter().find(|e| e.instance_id == *id).cloned() else { continue };
+            let Ok(sessions) = list_sessions(Some(&entry.device_id)) else { continue };
+            let Some(session) = sessions.iter().find(|s| s.instance_id == *id) else { continue };
+            if is_attenuated(session.volume)
+                && set_session_state(&entry.device_id, id, entry.volume, session.muted).is_err()
+            {
+                continue;
+            }
+            self.forget(id)?;
+        }
+        Ok(())
     }
 
     /// Writes the file first, so memory never claims more than the disk holds.
@@ -161,7 +178,7 @@ mod tests {
     fn attenuated_session_is_restored() {
         let sessions =
             [session("a", PLAYER, BOOST_SESSION_VOLUME), session("b", PLAYER, BOOST_SESSION_VOLUME)];
-        assert_eq!(ids(&entry("a", 0.3, false), &sessions), Some(vec!["a".into()]));
+        assert_eq!(ids(&entry("a", 0.3), &sessions), Some(vec!["a".into()]));
     }
 
     #[test]
@@ -170,29 +187,28 @@ mod tests {
             session("new", PLAYER, BOOST_SESSION_VOLUME),
             session("other", r"C:\other.exe", BOOST_SESSION_VOLUME),
         ];
-        assert_eq!(ids(&entry("old", 0.3, false), &sessions), Some(vec!["new".into()]));
+        assert_eq!(ids(&entry("old", 0.3), &sessions), Some(vec!["new".into()]));
     }
 
     #[test]
     fn volume_changed_by_the_user_is_left_alone() {
         for volume in [0.0, 0.01, 0.5] {
-            assert_eq!(ids(&entry("a", 0.3, false), &[session("a", PLAYER, volume)]), Some(vec![]));
-            assert_eq!(ids(&entry("old", 0.3, false), &[session("new", PLAYER, volume)]), Some(vec![]));
+            assert_eq!(ids(&entry("a", 0.3), &[session("a", PLAYER, volume)]), Some(vec![]));
+            assert_eq!(ids(&entry("old", 0.3), &[session("new", PLAYER, volume)]), Some(vec![]));
         }
     }
 
     #[test]
     fn closed_program_waits() {
-        assert_eq!(ids(&entry("a", 0.3, false), &[session("x", r"C:\other.exe", 0.5)]), None);
+        assert_eq!(ids(&entry("a", 0.3), &[session("x", r"C:\other.exe", 0.5)]), None);
     }
 
-    fn entry(id: &str, volume: f32, muted: bool) -> RecoveryEntry {
+    fn entry(id: &str, volume: f32) -> RecoveryEntry {
         RecoveryEntry {
             exe: PathBuf::from(r"C:\Музыка\player.exe"),
             device_id: "device".into(),
             instance_id: id.into(),
             volume,
-            muted,
         }
     }
 
@@ -206,36 +222,36 @@ mod tests {
     #[test]
     fn entry_survives_reopening() {
         let (_dir, path) = temp();
-        Recovery::open(&path).unwrap().remember(entry("a", 0.3, true)).unwrap();
-        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("a", 0.3, true)]);
+        Recovery::open(&path).unwrap().remember(entry("a", 0.3)).unwrap();
+        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("a", 0.3)]);
     }
 
     #[test]
     fn first_remembered_volume_wins() {
         let (_dir, path) = temp();
         let mut recovery = Recovery::open(&path).unwrap();
-        recovery.remember(entry("a", 0.3, false)).unwrap();
-        recovery.remember(entry("a", 0.001, false)).unwrap();
-        assert_eq!(recovery.entries(), [entry("a", 0.3, false)]);
-        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("a", 0.3, false)]);
+        recovery.remember(entry("a", 0.3)).unwrap();
+        recovery.remember(entry("a", 0.001)).unwrap();
+        assert_eq!(recovery.entries(), [entry("a", 0.3)]);
+        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("a", 0.3)]);
     }
 
     #[test]
     fn forgotten_entry_is_gone_from_the_file() {
         let (_dir, path) = temp();
         let mut recovery = Recovery::open(&path).unwrap();
-        recovery.remember(entry("a", 0.3, false)).unwrap();
-        recovery.remember(entry("b", 0.4, false)).unwrap();
+        recovery.remember(entry("a", 0.3)).unwrap();
+        recovery.remember(entry("b", 0.4)).unwrap();
         recovery.forget("a").unwrap();
-        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("b", 0.4, false)]);
+        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("b", 0.4)]);
     }
 
     #[test]
     fn failed_restore_keeps_only_its_own_entry() {
         let (_dir, path) = temp();
         let mut recovery = Recovery::open(&path).unwrap();
-        recovery.remember(entry("gone", 0.3, false)).unwrap();
-        recovery.remember(entry("here", 0.4, false)).unwrap();
+        recovery.remember(entry("gone", 0.3)).unwrap();
+        recovery.remember(entry("here", 0.4)).unwrap();
         let mut restored = Vec::new();
         recovery
             .restore_with(|e| {
@@ -247,8 +263,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(restored, [0.4]);
-        assert_eq!(recovery.entries(), [entry("gone", 0.3, false)]);
-        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("gone", 0.3, false)]);
+        assert_eq!(recovery.entries(), [entry("gone", 0.3)]);
+        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("gone", 0.3)]);
     }
 
     #[test]

@@ -73,11 +73,16 @@ impl SessionVolume {
     }
 
     pub fn set(&self, volume: f32, muted: bool) -> Result<(), AudioError> {
-        // SAFETY: plain COM calls; the event context outlives them.
-        unsafe {
-            self.0.SetMasterVolume(volume, &EVENT_CONTEXT)?;
-            self.0.SetMute(muted, &EVENT_CONTEXT)?;
-        }
+        self.set_volume(volume)?;
+        // SAFETY: plain COM call; the event context outlives it.
+        unsafe { self.0.SetMute(muted, &EVENT_CONTEXT)? };
+        Ok(())
+    }
+
+    /// Leaves mute as it is.
+    pub fn set_volume(&self, volume: f32) -> Result<(), AudioError> {
+        // SAFETY: plain COM call; the event context outlives it.
+        unsafe { self.0.SetMasterVolume(volume, &EVENT_CONTEXT)? };
         Ok(())
     }
 }

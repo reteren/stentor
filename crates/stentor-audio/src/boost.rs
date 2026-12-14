@@ -1,0 +1,374 @@
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{mpsc, Arc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use stentor_core::{GainRamp, LeakGuard, Limiter, PlayQueue, BOOST_SESSION_VOLUME};
+use wasapi::{
+    AudioCaptureClient, AudioClient, AudioRenderClient, DeviceEnumerator, Direction, Handle, SampleType,
+    StreamMode, WaveFormat,
+};
+use windows::core::{w, GUID};
+use windows::Win32::Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::{
+    AvSetMmThreadCharacteristicsW, OpenProcess, WaitForMultipleObjects, WaitForSingleObject,
+    PROCESS_SYNCHRONIZE,
+};
+
+use crate::close_guard::CloseGuard;
+use crate::process_tree::OwnedHandle;
+use crate::recovery::is_attenuated;
+use crate::{
+    in_tree, list_sessions, parent_map, AudioError, Recovery, RecoveryEntry, SessionInfo, SessionVolume,
+};
+
+const RATE: u32 = 48_000;
+const FRAME_BYTES: usize = 8;
+const CEILING: f32 = 0.98;
+/// 10 ms.
+const PERIOD: usize = RATE as usize / 100;
+/// Frames that must wait before playback starts. One period is not enough: the
+/// device takes it before the next captured packet arrives (`docs/RESEARCH.md`).
+const QUEUE_TARGET: usize = PERIOD * 2;
+/// More than 40 ms waiting is only delay.
+const QUEUE_MAX: usize = PERIOD * 4;
+/// Frames to keep in the device buffer.
+const DEVICE_TARGET: usize = PERIOD * 2;
+/// Largest packet that can be captured at once.
+const MAX_PACKET: usize = RATE as usize;
+
+/// Session of the capture stream. In the default session it would be scaled by
+/// Stentor's own volume in the Windows mixer.
+const CAPTURE_SESSION: GUID = GUID::from_u128(0x2b6f41d7_93c8_4e05_b1fa_6c8e0d357a94);
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BoostStats {
+    /// Times playback ran dry in the middle of the sound.
+    pub underruns: u64,
+    /// Blocks silenced because the program was not attenuated.
+    pub leaks: u64,
+    pub queued_frames: u32,
+    pub running: bool,
+}
+
+/// What [`BoostStream::supervise`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Supervision {
+    Running,
+    /// The boosted program exited.
+    SourceGone,
+    /// Someone else changed its volume. The boost has to stop.
+    ChangedOutside,
+}
+
+struct Shared {
+    stop: AtomicBool,
+    gain_bits: AtomicU32,
+    underruns: AtomicU64,
+    leaks: AtomicU64,
+    queued: AtomicU32,
+}
+
+/// Plays a louder copy of one program and keeps the original almost silent.
+///
+/// Dropping the stream without [`stop`](Self::stop) ends the copy but leaves
+/// the program attenuated until the next [`Recovery::restore_running`].
+pub struct BoostStream {
+    device_id: String,
+    root_pid: u32,
+    /// Instance identifiers of the sessions attenuated by this stream.
+    sessions: Vec<String>,
+    close_guards: Vec<CloseGuard>,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<Result<(), AudioError>>>,
+}
+
+impl BoostStream {
+    /// Boosts every session that `root_pid` and its descendants have on the device.
+    pub fn start(
+        device_id: &str,
+        root_pid: u32,
+        boost_gain: f32,
+        recovery: &mut Recovery,
+    ) -> Result<Self, AudioError> {
+        let parents = parent_map()?;
+        if in_tree(std::process::id(), root_pid, &parents) {
+            return Err(AudioError::OwnProcess);
+        }
+        let found: Vec<SessionInfo> = list_sessions(Some(device_id))?
+            .into_iter()
+            .filter(|s| in_tree(s.pid, root_pid, &parents))
+            .collect();
+        if found.is_empty() {
+            return Err(AudioError::SessionNotFound(format!("process {root_pid}")));
+        }
+        if found.iter().all(|s| s.muted) {
+            return Err(AudioError::Muted);
+        }
+
+        let shared = Arc::new(Shared {
+            stop: AtomicBool::new(false),
+            gain_bits: AtomicU32::new(boost_gain.to_bits()),
+            underruns: AtomicU64::new(0),
+            leaks: AtomicU64::new(0),
+            queued: AtomicU32::new(0),
+        });
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        let thread = std::thread::Builder::new().name("stentor-boost".into()).spawn({
+            let shared = shared.clone();
+            let device_id = device_id.to_owned();
+            move || {
+                wasapi::initialize_mta().ok()?;
+                let streams = Streams::open(&device_id, root_pid)?;
+                // No receiver or no sender means that `start` gave up.
+                if ready_tx.send(()).is_ok() && go_rx.recv().is_ok() {
+                    streams.run(&shared)?;
+                }
+                Ok(())
+            }
+        })?;
+        let mut stream = Self {
+            device_id: device_id.to_owned(),
+            root_pid,
+            sessions: Vec::new(),
+            close_guards: Vec::new(),
+            shared,
+            thread: Some(thread),
+        };
+        // Nothing is attenuated until both streams are open.
+        if ready_rx.recv().is_err() {
+            stream.join()?;
+            return Err(AudioError::ThreadPanicked);
+        }
+        for session in &found {
+            if let Err(e) = stream.attenuate(session, recovery) {
+                drop(go_tx);
+                stream.stop(recovery)?;
+                return Err(e);
+            }
+        }
+        let _ = go_tx.send(());
+        Ok(stream)
+    }
+
+    /// Call about every 100 ms. Attenuates sessions that appeared since the last
+    /// call and reports why the boost should stop, if it should.
+    pub fn supervise(&mut self, recovery: &mut Recovery) -> Result<Supervision, AudioError> {
+        if !self.stats().running {
+            self.join()?;
+            return Ok(Supervision::SourceGone);
+        }
+        let parents = parent_map()?;
+        for session in list_sessions(Some(&self.device_id))? {
+            if self.sessions.contains(&session.instance_id) {
+                if !is_attenuated(session.volume) {
+                    return Ok(Supervision::ChangedOutside);
+                }
+            } else if in_tree(session.pid, self.root_pid, &parents) {
+                self.attenuate(&session, recovery)?;
+            }
+        }
+        Ok(Supervision::Running)
+    }
+
+    pub fn set_gain(&self, boost_gain: f32) {
+        self.shared.gain_bits.store(boost_gain.to_bits(), Relaxed);
+    }
+
+    pub fn stats(&self) -> BoostStats {
+        BoostStats {
+            underruns: self.shared.underruns.load(Relaxed),
+            leaks: self.shared.leaks.load(Relaxed),
+            queued_frames: self.shared.queued.load(Relaxed),
+            running: self.thread.as_ref().is_some_and(|t| !t.is_finished()),
+        }
+    }
+
+    /// Gives the volumes back and ends the copy. Volumes that cannot be given
+    /// back, because the program is gone, stay in `recovery`.
+    pub fn stop(mut self, recovery: &mut Recovery) -> Result<(), AudioError> {
+        // Volumes first: the leak guard silences the copy as soon as the original is back.
+        let restored = recovery.restore_sessions(&self.sessions);
+        self.shared.stop.store(true, Relaxed);
+        let joined = self.join();
+        restored.and(joined)
+    }
+
+    fn attenuate(&mut self, session: &SessionInfo, recovery: &mut Recovery) -> Result<(), AudioError> {
+        let volume = original_volume(session, recovery.entries());
+        recovery.remember(RecoveryEntry {
+            exe: session.exe.clone(),
+            device_id: session.device_id.clone(),
+            instance_id: session.instance_id.clone(),
+            volume,
+        })?;
+        self.sessions.push(session.instance_id.clone());
+        // Without the guard the recovery entry still gives the volume back later.
+        self.close_guards.extend(CloseGuard::start(session, volume));
+        match SessionVolume::open(&session.device_id, &session.instance_id) {
+            Ok(control) => control.set_volume(BOOST_SESSION_VOLUME),
+            // It closed in the meantime.
+            Err(AudioError::SessionNotFound(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn join(&mut self) -> Result<(), AudioError> {
+        match self.thread.take() {
+            Some(thread) => thread.join().unwrap_or(Err(AudioError::ThreadPanicked)),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for BoostStream {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Relaxed);
+    }
+}
+
+/// Windows opens a new session at the volume the program had last, which is our
+/// own attenuated one while the program is boosted. The real volume is then the
+/// one saved for another session of the same program.
+fn original_volume(session: &SessionInfo, saved: &[RecoveryEntry]) -> f32 {
+    if !is_attenuated(session.volume) {
+        return session.volume;
+    }
+    saved.iter().find(|e| e.exe == session.exe && e.device_id == session.device_id).map_or(1.0, |e| e.volume)
+}
+
+/// Everything the audio thread owns. Nothing is allocated after `open`.
+struct Streams {
+    source: Option<OwnedHandle>,
+    capture_client: AudioClient,
+    capture: AudioCaptureClient,
+    capture_event: Handle,
+    render_client: AudioClient,
+    render: AudioRenderClient,
+    render_event: Handle,
+    bytes: Vec<u8>,
+    samples: Vec<f32>,
+    queue: PlayQueue,
+}
+
+impl Streams {
+    fn open(device_id: &str, root_pid: u32) -> Result<Self, AudioError> {
+        let format = WaveFormat::new(32, 32, SampleType::Float, RATE as usize, 2, None);
+        let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
+
+        let mut capture_client = AudioClient::new_application_loopback_client(root_pid, true)?;
+        capture_client.initialize_client(&format, Direction::Capture, mode, Some(CAPTURE_SESSION))?;
+        let mut render_client = DeviceEnumerator::new()?.get_device(device_id)?.get_iaudioclient()?;
+        render_client.initialize_client(&format, Direction::Render, mode, None)?;
+
+        Ok(Self {
+            // SAFETY: plain call. No access to the process only means its exit goes unnoticed.
+            source: unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, root_pid) }.ok().map(OwnedHandle),
+            capture: capture_client.get_audiocaptureclient()?,
+            capture_event: capture_client.set_get_eventhandle()?,
+            capture_client,
+            render: render_client.get_audiorenderclient()?,
+            render_event: render_client.set_get_eventhandle()?,
+            render_client,
+            bytes: vec![0; MAX_PACKET * FRAME_BYTES],
+            samples: vec![0.0; MAX_PACKET * 2],
+            queue: PlayQueue::new(QUEUE_TARGET, QUEUE_MAX),
+        })
+    }
+
+    fn run(mut self, shared: &Shared) -> Result<(), AudioError> {
+        let mut task = 0;
+        // SAFETY: plain call; the priority ends with the thread. Without it audio still works.
+        let _ = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) };
+        let mut guard = LeakGuard::new(RATE, BOOST_SESSION_VOLUME);
+        let mut ramp = GainRamp::new(RATE);
+        let mut limiter = Limiter::new(RATE, CEILING);
+        let mut dry_since: Option<Instant> = None;
+        let events: [HANDLE; 2] = [self.capture_event.as_handle(), self.render_event.as_handle()];
+
+        self.capture_client.start_stream()?;
+        self.render_client.start_stream()?;
+        while !shared.stop.load(Relaxed) && !self.source_exited() {
+            // SAFETY: both events live as long as `self`.
+            if unsafe { WaitForMultipleObjects(&events, false, 100) } == WAIT_FAILED {
+                return Err(windows::core::Error::from_thread().into());
+            }
+
+            while self.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
+                let (frames, _) = self.capture.read_from_device(&mut self.bytes)?;
+                if frames == 0 {
+                    break;
+                }
+                let block = &mut self.samples[..frames as usize * 2];
+                for (sample, raw) in block.iter_mut().zip(self.bytes.chunks_exact(4)) {
+                    *sample = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                }
+                if guard.process(block) {
+                    shared.leaks.fetch_add(1, Relaxed);
+                }
+                ramp.process(block, f32::from_bits(shared.gain_bits.load(Relaxed)));
+                limiter.process(block);
+                self.queue.push(block);
+                if dry_since.take().is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
+                    shared.underruns.fetch_add(1, Relaxed);
+                }
+            }
+
+            let waiting = self.render_client.get_current_padding()? as usize;
+            let free = self.render_client.get_available_space_in_frames()? as usize;
+            let wanted = DEVICE_TARGET.saturating_sub(waiting).min(free);
+            let frames = self.queue.pull(&mut self.samples[..wanted * 2]);
+            for (raw, sample) in self.bytes.chunks_exact_mut(4).zip(&self.samples[..frames * 2]) {
+                raw.copy_from_slice(&sample.to_le_bytes());
+            }
+            self.render.write_to_device(&self.bytes[..frames * FRAME_BYTES], None)?;
+            if waiting == 0 && frames == 0 && self.queue.is_playing() {
+                self.queue.pause();
+                dry_since = Some(Instant::now());
+            }
+            shared.queued.store((self.queue.frames() + waiting + frames) as u32, Relaxed);
+        }
+        self.capture_client.stop_stream()?;
+        self.render_client.stop_stream()?;
+        Ok(())
+    }
+
+    fn source_exited(&self) -> bool {
+        // SAFETY: the handle is valid until dropped.
+        self.source.as_ref().is_some_and(|p| unsafe { WaitForSingleObject(p.0, 0) } == WAIT_OBJECT_0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(exe: &str, volume: f32) -> SessionInfo {
+        SessionInfo {
+            pid: 1,
+            exe: exe.into(),
+            device_id: "device".into(),
+            instance_id: "new".into(),
+            volume,
+            muted: false,
+            active: true,
+        }
+    }
+
+    fn saved(exe: &str, volume: f32) -> RecoveryEntry {
+        RecoveryEntry { exe: exe.into(), device_id: "device".into(), instance_id: "old".into(), volume }
+    }
+
+    #[test]
+    fn new_session_keeps_its_own_volume() {
+        assert_eq!(original_volume(&session("a", 0.4), &[saved("a", 0.3)]), 0.4);
+    }
+
+    #[test]
+    fn session_opened_attenuated_takes_the_saved_volume_of_its_program() {
+        let entries = [saved("b", 0.7), saved("a", 0.3)];
+        assert_eq!(original_volume(&session("a", BOOST_SESSION_VOLUME), &entries), 0.3);
+        assert_eq!(original_volume(&session("c", BOOST_SESSION_VOLUME), &entries), 1.0);
+    }
+}

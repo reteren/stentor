@@ -2,13 +2,15 @@
 //! per-channel session volume. Checks whether the channel volume is applied
 //! before process loopback capture and whether Windows remembers it.
 //!
-//! The probe starts itself as a child that plays a very quiet 440 Hz tone.
+//! The probe starts itself as a child that plays an inaudible 19 kHz tone.
 //! Results are in `docs/RESEARCH.md`.
 //!
 //! Run: `cargo run -p stentor-audio --example channel_volume_probe`
 
+mod common;
+
 use std::collections::VecDeque;
-use std::process::{Child, Command};
+use std::process::Child;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -38,7 +40,7 @@ fn play() -> Res {
     loop {
         let mut bytes = Vec::new();
         for _ in 0..client.get_available_space_in_frames()? {
-            let sample = (n as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin() * TONE_PEAK;
+            let sample = (n as f32 * 19_000.0 * std::f32::consts::TAU / 48_000.0).sin() * TONE_PEAK;
             n = (n + 1) % 48_000;
             bytes.extend_from_slice(&sample.to_le_bytes());
             bytes.extend_from_slice(&sample.to_le_bytes());
@@ -56,7 +58,7 @@ struct Player {
 
 impl Player {
     fn start() -> Res<Self> {
-        let child = Command::new(std::env::current_exe()?).arg("play").spawn()?;
+        let child = common::spawn_player()?;
         for _ in 0..50 {
             sleep(Duration::from_millis(100));
             let device = DeviceEnumerator::new()?.get_default_device(Direction::Render)?;
@@ -131,7 +133,7 @@ impl Player {
 
 fn main() -> Res {
     initialize_mta().ok()?;
-    if std::env::args().nth(1).as_deref() == Some("play") {
+    if common::is_player() {
         return play();
     }
     let player = Player::start()?;

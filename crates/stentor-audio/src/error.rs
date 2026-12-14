@@ -7,6 +7,12 @@ pub enum AudioError {
     /// Holds the session instance identifier.
     #[error("audio session not found: {0}")]
     SessionNotFound(String),
+    #[error("the program is muted")]
+    Muted,
+    #[error("Stentor cannot boost a program it was started from")]
+    OwnProcess,
+    #[error("the audio thread panicked")]
+    ThreadPanicked,
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
 }

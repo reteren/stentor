@@ -6,7 +6,9 @@
 //!
 //! Run: `cargo run -p stentor-audio --example volume_memory_probe`
 
-use std::process::{Child, Command};
+mod common;
+
+use std::process::Child;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -27,7 +29,7 @@ fn play_silence() -> Res {
 }
 
 fn start() -> Res<(Child, SessionInfo)> {
-    let child = Command::new(std::env::current_exe()?).arg("play").spawn()?;
+    let child = common::spawn_player()?;
     for _ in 0..50 {
         sleep(Duration::from_millis(100));
         if let Some(session) = list_sessions(None)?.into_iter().find(|s| s.pid == child.id()) {
@@ -46,7 +48,7 @@ fn stop(mut child: Child) -> Res {
 
 fn main() -> Res {
     initialize_mta().ok()?;
-    if std::env::args().nth(1).as_deref() == Some("play") {
+    if common::is_player() {
         return play_silence();
     }
     let (child, first) = start()?;
@@ -64,12 +66,22 @@ fn main() -> Res {
     let (child, third) = start()?;
     println!("started again:                      {}", third.volume);
 
-    let held = SessionVolume::open(&third.device_id, &third.instance_id)?;
-    stop(child)?;
-    println!("set 0.7 through a held session:     {:?}", held.set(0.7, false));
-    let (child, third) = start()?;
-    println!("started again:                      {}", third.volume);
+    let mut current = (child, third);
+    for (volume, wait) in [(0.7, 500), (0.4, 0), (0.6, 0), (0.9, 100)] {
+        let (mut child, session) = current;
+        set_session_state(&session.device_id, &session.instance_id, 0.001, false)?;
+        let held = SessionVolume::open(&session.device_id, &session.instance_id)?;
+        child.kill()?;
+        child.wait()?;
+        sleep(Duration::from_millis(wait));
+        let set = held.set(volume, false);
+        drop(held);
+        current = start()?;
+        println!("closed at 0.001, held session set to {volume} after {wait} ms and released: {set:?}");
+        println!("started again:                      {}", current.1.volume);
+    }
 
+    let (child, third) = current;
     set_session_state(&third.device_id, &third.instance_id, 1.0, false)?;
     stop(child)
 }
