@@ -74,6 +74,10 @@ impl SessionVolume {
 
     pub fn set(&self, volume: f32, muted: bool) -> Result<(), AudioError> {
         self.set_volume(volume)?;
+        self.set_muted(muted)
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Result<(), AudioError> {
         // SAFETY: plain COM call; the event context outlives it.
         unsafe { self.0.SetMute(muted, &EVENT_CONTEXT)? };
         Ok(())
@@ -142,7 +146,7 @@ fn describe(control: &IAudioSessionControl2, device_id: &str) -> Result<Option<S
     }
 }
 
-fn exe_path(pid: u32) -> Result<PathBuf, AudioError> {
+pub(crate) fn exe_path(pid: u32) -> Result<PathBuf, AudioError> {
     let mut buffer = vec![0u16; MAX_PATH as usize * 4];
     let mut len = buffer.len() as u32;
     // SAFETY: the handle is valid until dropped; `len` is the buffer size.

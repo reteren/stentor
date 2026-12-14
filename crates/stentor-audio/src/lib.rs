@@ -7,12 +7,16 @@
 mod boost;
 mod close_guard;
 mod error;
+mod mixer;
 mod process_tree;
+mod program_info;
 mod recovery;
 mod sessions;
 
 pub use boost::{BoostStats, BoostStream, Supervision};
 pub use error::AudioError;
+pub use mixer::{DeviceState, Mixer, MixerEvent, MixerState, ProgramState};
 pub use process_tree::{capture_roots, in_tree, parent_map};
+pub use program_info::{program_icon, program_name, ICON_SIZE};
 pub use recovery::{Recovery, RecoveryEntry};
 pub use sessions::{list_sessions, set_session_state, SessionInfo, SessionVolume, EVENT_CONTEXT};

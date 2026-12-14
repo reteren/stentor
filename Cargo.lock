@@ -2620,7 +2620,6 @@ name = "stentor-audio"
 version = "1.0.0"
 dependencies = [
  "serde",
- "serde_json",
  "stentor-core",
  "tempfile",
  "thiserror 2.0.21",
@@ -2631,6 +2630,10 @@ dependencies = [
 [[package]]
 name = "stentor-core"
 version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "string_cache"

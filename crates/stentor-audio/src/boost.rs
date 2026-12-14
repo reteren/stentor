@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
@@ -75,6 +76,8 @@ pub struct BoostStream {
     root_pid: u32,
     /// Instance identifiers of the sessions attenuated by this stream.
     sessions: Vec<String>,
+    /// Volume to give back, or `None` for the one each session had.
+    restore: Option<f32>,
     close_guards: Vec<CloseGuard>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<Result<(), AudioError>>>,
@@ -82,10 +85,12 @@ pub struct BoostStream {
 
 impl BoostStream {
     /// Boosts every session that `root_pid` and its descendants have on the device.
+    /// When the boost ends they get the volume `restore`, or the one they had.
     pub fn start(
         device_id: &str,
         root_pid: u32,
         boost_gain: f32,
+        restore: Option<f32>,
         recovery: &mut Recovery,
     ) -> Result<Self, AudioError> {
         let parents = parent_map()?;
@@ -129,6 +134,7 @@ impl BoostStream {
             device_id: device_id.to_owned(),
             root_pid,
             sessions: Vec::new(),
+            restore,
             close_guards: Vec::new(),
             shared,
             thread: Some(thread),
@@ -152,18 +158,28 @@ impl BoostStream {
     /// Call about every 100 ms. Attenuates sessions that appeared since the last
     /// call and reports why the boost should stop, if it should.
     pub fn supervise(&mut self, recovery: &mut Recovery) -> Result<Supervision, AudioError> {
+        let sessions = list_sessions(Some(&self.device_id))?;
+        self.supervise_sessions(&sessions, &parent_map()?, recovery)
+    }
+
+    /// [`supervise`](Self::supervise) with the sessions of the device already at hand.
+    pub(crate) fn supervise_sessions(
+        &mut self,
+        sessions: &[SessionInfo],
+        parents: &HashMap<u32, u32>,
+        recovery: &mut Recovery,
+    ) -> Result<Supervision, AudioError> {
         if !self.stats().running {
             self.join()?;
             return Ok(Supervision::SourceGone);
         }
-        let parents = parent_map()?;
-        for session in list_sessions(Some(&self.device_id))? {
+        for session in sessions {
             if self.sessions.contains(&session.instance_id) {
                 if !is_attenuated(session.volume) {
                     return Ok(Supervision::ChangedOutside);
                 }
-            } else if in_tree(session.pid, self.root_pid, &parents) {
-                self.attenuate(&session, recovery)?;
+            } else if in_tree(session.pid, self.root_pid, parents) {
+                self.attenuate(session, recovery)?;
             }
         }
         Ok(Supervision::Running)
@@ -184,16 +200,30 @@ impl BoostStream {
 
     /// Gives the volumes back and ends the copy. Volumes that cannot be given
     /// back, because the program is gone, stay in `recovery`.
-    pub fn stop(mut self, recovery: &mut Recovery) -> Result<(), AudioError> {
+    pub fn stop(self, recovery: &mut Recovery) -> Result<(), AudioError> {
+        self.stop_at(None, recovery)
+    }
+
+    /// [`stop`](Self::stop), but with this volume instead of the saved one.
+    pub(crate) fn stop_at(mut self, volume: Option<f32>, recovery: &mut Recovery) -> Result<(), AudioError> {
         // Volumes first: the leak guard silences the copy as soon as the original is back.
-        let restored = recovery.restore_sessions(&self.sessions);
+        let restored = recovery.restore_sessions(&self.sessions, volume);
         self.shared.stop.store(true, Relaxed);
         let joined = self.join();
         restored.and(joined)
     }
 
+    pub(crate) fn root_pid(&self) -> u32 {
+        self.root_pid
+    }
+
+    /// Instance identifiers of the sessions this stream keeps attenuated.
+    pub(crate) fn sessions(&self) -> &[String] {
+        &self.sessions
+    }
+
     fn attenuate(&mut self, session: &SessionInfo, recovery: &mut Recovery) -> Result<(), AudioError> {
-        let volume = original_volume(session, recovery.entries());
+        let volume = self.restore.unwrap_or_else(|| original_volume(session, recovery.entries()));
         recovery.remember(RecoveryEntry {
             exe: session.exe.clone(),
             device_id: session.device_id.clone(),

@@ -40,8 +40,10 @@ fn description(exe: &Path) -> Option<String> {
             return None;
         }
         let language = language.cast::<[u16; 2]>().read_unaligned();
-        let name =
-            HSTRING::from(format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", language[0], language[1]));
+        let name = HSTRING::from(format!(
+            "\\StringFileInfo\\{:04x}{:04x}\\FileDescription",
+            language[0], language[1]
+        ));
         let (text, len) = query(PCWSTR(name.as_ptr()))?;
         let text = std::slice::from_raw_parts(text.cast::<u16>(), len as usize);
         Some(String::from_utf16_lossy(text).trim_end_matches('\0').to_owned())

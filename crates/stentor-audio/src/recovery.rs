@@ -65,26 +65,42 @@ impl Recovery {
     /// Gives the volumes back to every program that is running now. Entries of
     /// closed programs stay: Windows will start those programs attenuated.
     pub fn restore_running(&mut self) -> Result<(), AudioError> {
+        self.restore_with(|entry| restore_entry(entry, &list_sessions(Some(&entry.device_id))?))
+    }
+
+    /// [`restore_running`](Self::restore_running) for one device whose sessions
+    /// are at hand, without those that are boosted right now.
+    pub(crate) fn restore_on(
+        &mut self,
+        device_id: &str,
+        sessions: &[SessionInfo],
+        boosted: &[String],
+    ) -> Result<(), AudioError> {
+        let sessions: Vec<SessionInfo> =
+            sessions.iter().filter(|s| !boosted.contains(&s.instance_id)).cloned().collect();
         self.restore_with(|entry| {
-            let sessions = list_sessions(Some(&entry.device_id))?;
-            let found = sessions_to_restore(entry, &sessions)
-                .ok_or_else(|| AudioError::SessionNotFound(entry.instance_id.clone()))?;
-            for session in found {
-                set_session_state(&session.device_id, &session.instance_id, entry.volume, session.muted)?;
+            if entry.device_id != device_id || boosted.contains(&entry.instance_id) {
+                return Err(AudioError::SessionNotFound(entry.instance_id.clone()));
             }
-            Ok(())
+            restore_entry(entry, &sessions)
         })
     }
 
     /// Gives the volumes back to exactly these sessions. Entries of sessions that
-    /// are gone stay, as in [`restore_running`](Self::restore_running).
-    pub(crate) fn restore_sessions(&mut self, instance_ids: &[String]) -> Result<(), AudioError> {
+    /// are gone stay, as in [`restore_running`](Self::restore_running). `volume`
+    /// replaces the saved one.
+    pub(crate) fn restore_sessions(
+        &mut self,
+        instance_ids: &[String],
+        volume: Option<f32>,
+    ) -> Result<(), AudioError> {
         for id in instance_ids {
             let Some(entry) = self.entries.iter().find(|e| e.instance_id == *id).cloned() else { continue };
             let Ok(sessions) = list_sessions(Some(&entry.device_id)) else { continue };
             let Some(session) = sessions.iter().find(|s| s.instance_id == *id) else { continue };
             if is_attenuated(session.volume)
-                && set_session_state(&entry.device_id, id, entry.volume, session.muted).is_err()
+                && set_session_state(&entry.device_id, id, volume.unwrap_or(entry.volume), session.muted)
+                    .is_err()
             {
                 continue;
             }
@@ -102,6 +118,15 @@ impl Recovery {
         self.entries = entries;
         Ok(())
     }
+}
+
+fn restore_entry(entry: &RecoveryEntry, sessions: &[SessionInfo]) -> Result<(), AudioError> {
+    let found = sessions_to_restore(entry, sessions)
+        .ok_or_else(|| AudioError::SessionNotFound(entry.instance_id.clone()))?;
+    for session in found {
+        set_session_state(&session.device_id, &session.instance_id, entry.volume, session.muted)?;
+    }
+    Ok(())
 }
 
 /// Sessions whose volume this entry must give back, or `None` when the program

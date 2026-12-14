@@ -144,3 +144,23 @@ fn record(source: Source, samples: &Mutex<Vec<f32>>, ready: &mpsc::Sender<()>) -
         samples.lock().unwrap().extend(new);
     }
 }
+
+/// Plays an inaudible 19 kHz tone until the process ends.
+pub fn play_tone(peak: f32) -> Res {
+    let client = render_client()?;
+    let event = client.set_get_eventhandle()?;
+    let render = client.get_audiorenderclient()?;
+    client.start_stream()?;
+    let mut n = 0u32;
+    loop {
+        let mut bytes = Vec::new();
+        for _ in 0..client.get_available_space_in_frames()? {
+            let sample = (n as f32 * 19_000.0 * std::f32::consts::TAU / 48_000.0).sin() * peak;
+            n = (n + 1) % 48_000;
+            bytes.extend_from_slice(&sample.to_le_bytes());
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        render.write_to_device(&bytes, None)?;
+        event.wait_for_event(1000)?;
+    }
+}

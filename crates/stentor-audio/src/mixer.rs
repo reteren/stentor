@@ -569,7 +569,8 @@ impl Engine {
                     let other = self.name(other);
                     program.end_boost(1.0, &mut self.recovery);
                     program.channel.set_volume(1.0);
-                    program.problem = Some(format!("Cannot boost while {other} plays: it was started from here"));
+                    program.problem =
+                        Some(format!("Cannot boost while {other} plays: it was started from here"));
                 }
             }
             program.update(own, &sessions, &self.parents, &mut self.recovery);

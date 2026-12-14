@@ -12,7 +12,7 @@ use std::process::Child;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{render_client, session_of, Recorder, Res, Source};
+use common::{session_of, Recorder, Res, Source};
 use stentor_audio::{set_session_state, BoostStream, Recovery, SessionInfo, Supervision};
 use stentor_core::{plan_volume, BOOST_SESSION_VOLUME};
 use wasapi::initialize_mta;
@@ -21,25 +21,6 @@ use wasapi::initialize_mta;
 const SAFE_OUTPUT: f32 = 0.01;
 /// Loud enough for the leak guard to notice at full session volume.
 const TONE_PEAK: f32 = 0.004;
-fn play() -> Res {
-    let client = render_client()?;
-    let event = client.set_get_eventhandle()?;
-    let render = client.get_audiorenderclient()?;
-    client.start_stream()?;
-    let mut n = 0u32;
-    loop {
-        let mut bytes = Vec::new();
-        for _ in 0..client.get_available_space_in_frames()? {
-            let sample = (n as f32 * 19_000.0 * std::f32::consts::TAU / 48_000.0).sin() * TONE_PEAK;
-            n = (n + 1) % 48_000;
-            bytes.extend_from_slice(&sample.to_le_bytes());
-            bytes.extend_from_slice(&sample.to_le_bytes());
-        }
-        render.write_to_device(&bytes, None)?;
-        event.wait_for_event(1000)?;
-    }
-}
-
 fn tone() -> Res<(Child, SessionInfo)> {
     let child = common::spawn_player()?;
     let session = session_of(&child)?;
@@ -83,7 +64,7 @@ fn report(name: &str, ok: bool, details: String) {
 fn main() -> Res {
     initialize_mta().ok()?;
     if common::is_player() {
-        return play();
+        return common::play_tone(TONE_PEAK);
     }
     let _holder = common::hold_own_output(SAFE_OUTPUT)?;
     let folder = tempfile::tempdir()?;
@@ -95,7 +76,7 @@ fn main() -> Res {
     // The child shares the exe with this process, so Windows gave it our 1 %.
     set_session_state(&session.device_id, &session.instance_id, 0.8, false)?;
     let recorder = Recorder::start(Source::Own)?;
-    let mut stream = BoostStream::start(&session.device_id, session.pid, gain, &mut recovery)?;
+    let mut stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
     sleep(Duration::from_millis(300));
     // Everything recorded while the original was still at full volume.
     let _ = heard(&recorder)?;
@@ -137,7 +118,7 @@ fn main() -> Res {
         format!("{state:?}, volume {volume}, {} entries left", recovery.entries().len()),
     );
 
-    let stream = BoostStream::start(&session.device_id, session.pid, gain, &mut recovery)?;
+    let stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
     sleep(Duration::from_millis(300));
     let during = session_of(&child)?.volume;
     stream.stop(&mut recovery)?;
@@ -148,7 +129,7 @@ fn main() -> Res {
         format!("{during} -> {after}"),
     );
 
-    let mut stream = BoostStream::start(&session.device_id, session.pid, gain, &mut recovery)?;
+    let mut stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
     sleep(Duration::from_millis(300));
     child.kill()?;
     child.wait()?;
@@ -171,7 +152,7 @@ fn main() -> Res {
     for _ in 0..10 {
         let mut recovery = Recovery::open(&path)?;
         recovery.restore_running()?;
-        let stream = BoostStream::start(&session.device_id, session.pid, gain, &mut recovery)?;
+        let stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
         sleep(Duration::from_millis(200));
         child.kill()?;
         child.wait()?;
