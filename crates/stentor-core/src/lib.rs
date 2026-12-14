@@ -14,6 +14,7 @@ mod leak_guard;
 mod limiter;
 mod play_queue;
 mod settings;
+mod soft_clip;
 mod theme;
 mod volume_switch;
 
@@ -28,5 +29,6 @@ pub use leak_guard::LeakGuard;
 pub use limiter::Limiter;
 pub use play_queue::{DelayWatch, PlayQueue};
 pub use settings::Settings;
+pub use soft_clip::SoftClip;
 pub use theme::{Palette, Theme, ThemeColor, ThemeColors, Themes};
 pub use volume_switch::{Phase, VolumeSwitch};

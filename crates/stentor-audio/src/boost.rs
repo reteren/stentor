@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use stentor_core::{
-    DelayWatch, GainRamp, LeakGuard, Limiter, Phase, PlayQueue, VolumeSwitch, BOOST_SESSION_VOLUME,
+    DelayWatch, GainRamp, LeakGuard, Limiter, Phase, PlayQueue, SoftClip, VolumeSwitch, BOOST_SESSION_VOLUME,
 };
 use wasapi::{
     AudioCaptureClient, AudioClient, AudioRenderClient, DeviceEnumerator, Direction, Handle, SampleType,
@@ -30,6 +30,9 @@ use crate::{
 const RATE: u32 = 48_000;
 const FRAME_BYTES: usize = 8;
 const CEILING: f32 = 0.98;
+/// Peaks above this are rounded off, so loud music keeps more of the boost
+/// (D-025).
+const KNEE: f32 = 0.6;
 /// 10 ms.
 const PERIOD: usize = RATE as usize / 100;
 /// More than 40 ms waiting is only delay.
@@ -98,6 +101,7 @@ const ATTENUATE_AFTER: u64 = START_LEAD + 10 * TICKS_PER_MS;
 struct Chain {
     guard: LeakGuard,
     ramp: GainRamp,
+    soft_clip: SoftClip,
     limiter: Limiter,
     delay: DelayWatch,
     switch: VolumeSwitch,
@@ -127,6 +131,7 @@ impl Chain {
             shared.leaks.fetch_add(1, Relaxed);
         }
         self.ramp.process(block, f32::from_bits(shared.gain_bits.load(Relaxed)));
+        self.soft_clip.process(block);
         self.limiter.process(block);
         let surplus = self.delay.observe(queue.frames() + padding);
         queue.push(block);
@@ -436,6 +441,7 @@ impl Streams {
         let mut chain = Chain {
             guard: LeakGuard::new(RATE, BOOST_SESSION_VOLUME),
             ramp: GainRamp::new(RATE),
+            soft_clip: SoftClip::new(KNEE, CEILING),
             limiter: Limiter::new(RATE, CEILING),
             delay: DelayWatch::new(START_RESERVE, 100),
             switch: VolumeSwitch::new(BOOST_SESSION_VOLUME),

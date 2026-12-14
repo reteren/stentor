@@ -98,6 +98,23 @@ fn main() -> Res {
         format!("{gaps} in {} frames, {underruns} underruns", sound.len() / 2),
     );
 
+    // A loud program: the copy would reach 0.9, above the soft clip knee.
+    let loud = 0.9;
+    stream.set_gain(gain * loud / (TONE_PEAK * 2.0));
+    sleep(Duration::from_millis(500));
+    let _ = heard(&recorder)?;
+    sleep(Duration::from_millis(500));
+    let peak = heard(&recorder)?;
+    let rounded = 0.6 + 0.38 * ((loud - 0.6) / 0.38f32).tanh();
+    report(
+        "loud peaks are rounded off",
+        (peak - rounded).abs() < 0.01,
+        format!("peak {peak:.4}, expected {rounded:.4}, a limiter alone gives 0.98"),
+    );
+    stream.set_gain(gain);
+    sleep(Duration::from_millis(500));
+    let _ = recorder.read()?;
+
     // The Windows mixer moves the slider of the boosted program.
     set_session_state(&session.device_id, &session.instance_id, 0.9, false)?;
     sleep(Duration::from_millis(500));
