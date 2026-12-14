@@ -47,6 +47,41 @@ pub fn list_sessions(device_id: Option<&str>) -> Result<Vec<SessionInfo>, AudioE
     Ok(sessions)
 }
 
+/// Volume control of one session. Keeps the Windows session object alive, so
+/// it still works after the program has exited.
+pub struct SessionVolume(ISimpleAudioVolume);
+
+impl SessionVolume {
+    /// Finds the session with this instance identifier.
+    pub fn open(device_id: &str, instance_id: &str) -> Result<Self, AudioError> {
+        for control in controls(&open_device(Some(device_id))?)? {
+            // SAFETY: plain COM calls; the returned string is copied and freed once.
+            unsafe {
+                let Ok(id) = control.GetSessionInstanceIdentifier() else { continue };
+                if take_string(id) == instance_id {
+                    return Ok(Self(control.cast()?));
+                }
+            }
+        }
+        Err(AudioError::SessionNotFound(instance_id.to_owned()))
+    }
+
+    /// Current volume and mute.
+    pub fn get(&self) -> Result<(f32, bool), AudioError> {
+        // SAFETY: plain COM calls.
+        unsafe { Ok((self.0.GetMasterVolume()?, self.0.GetMute()?.as_bool())) }
+    }
+
+    pub fn set(&self, volume: f32, muted: bool) -> Result<(), AudioError> {
+        // SAFETY: plain COM calls; the event context outlives them.
+        unsafe {
+            self.0.SetMasterVolume(volume, &EVENT_CONTEXT)?;
+            self.0.SetMute(muted, &EVENT_CONTEXT)?;
+        }
+        Ok(())
+    }
+}
+
 /// Sets volume and mute of the session with this instance identifier.
 pub fn set_session_state(
     device_id: &str,
@@ -54,19 +89,7 @@ pub fn set_session_state(
     volume: f32,
     muted: bool,
 ) -> Result<(), AudioError> {
-    for control in controls(&open_device(Some(device_id))?)? {
-        // SAFETY: plain COM calls; the event context outlives them.
-        unsafe {
-            let Ok(id) = control.GetSessionInstanceIdentifier() else { continue };
-            if take_string(id) == instance_id {
-                let simple: ISimpleAudioVolume = control.cast()?;
-                simple.SetMasterVolume(volume, &EVENT_CONTEXT)?;
-                simple.SetMute(muted, &EVENT_CONTEXT)?;
-                return Ok(());
-            }
-        }
-    }
-    Err(AudioError::SessionNotFound(instance_id.to_owned()))
+    SessionVolume::open(device_id, instance_id)?.set(volume, muted)
 }
 
 fn open_device(device_id: Option<&str>) -> Result<IMMDevice, AudioError> {

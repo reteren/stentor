@@ -1,0 +1,263 @@
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use stentor_core::BOOST_SESSION_VOLUME;
+
+use crate::{list_sessions, set_session_state, AudioError, SessionInfo};
+
+/// The volume a session had before Stentor changed it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecoveryEntry {
+    pub exe: PathBuf,
+    pub device_id: String,
+    pub instance_id: String,
+    pub volume: f32,
+    pub muted: bool,
+}
+
+/// Volumes that must be given back, mirrored to a file on every change so that
+/// they survive a crash (D-006).
+pub struct Recovery {
+    path: PathBuf,
+    entries: Vec<RecoveryEntry>,
+}
+
+impl Recovery {
+    /// Reads the file. A missing file means nothing to restore; an unreadable
+    /// one is kept next to it as `.bad`.
+    pub fn open(path: &Path) -> Result<Self, AudioError> {
+        let entries = match fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(entries) => entries,
+                Err(_) => {
+                    fs::rename(path, path.with_extension("json.bad"))?;
+                    Vec::new()
+                }
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self { path: path.to_owned(), entries })
+    }
+
+    pub fn entries(&self) -> &[RecoveryEntry] {
+        &self.entries
+    }
+
+    /// Saves the original volume. Call before changing it. A session that is
+    /// already saved keeps its first value.
+    pub fn remember(&mut self, entry: RecoveryEntry) -> Result<(), AudioError> {
+        if self.entries.iter().any(|e| e.instance_id == entry.instance_id) {
+            return Ok(());
+        }
+        let mut entries = self.entries.clone();
+        entries.push(entry);
+        self.replace(entries)
+    }
+
+    /// Drops the entry once its volume is given back.
+    pub fn forget(&mut self, instance_id: &str) -> Result<(), AudioError> {
+        let entries = self.entries.iter().filter(|e| e.instance_id != instance_id).cloned().collect();
+        self.replace(entries)
+    }
+
+    /// Gives every volume back through `apply`. An entry that fails stays in
+    /// [`entries`](Self::entries) for the next attempt and does not stop the
+    /// others; an error here means the file could not be written.
+    pub fn restore_with(
+        &mut self,
+        mut apply: impl FnMut(&RecoveryEntry) -> Result<(), AudioError>,
+    ) -> Result<(), AudioError> {
+        let failed = self.entries.iter().filter(|e| apply(e).is_err()).cloned().collect();
+        self.replace(failed)
+    }
+
+    /// Gives the volumes back to every program that is running now. Entries of
+    /// closed programs stay: Windows will start those programs attenuated.
+    pub fn restore_running(&mut self) -> Result<(), AudioError> {
+        self.restore_with(|entry| {
+            let sessions = list_sessions(Some(&entry.device_id))?;
+            let found = sessions_to_restore(entry, &sessions)
+                .ok_or_else(|| AudioError::SessionNotFound(entry.instance_id.clone()))?;
+            for session in found {
+                set_session_state(&session.device_id, &session.instance_id, entry.volume, entry.muted)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Writes the file first, so memory never claims more than the disk holds.
+    fn replace(&mut self, entries: Vec<RecoveryEntry>) -> Result<(), AudioError> {
+        if entries == self.entries {
+            return Ok(());
+        }
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let temporary = self.path.with_extension("json.tmp");
+        let mut file = File::create(&temporary)?;
+        file.write_all(&serde_json::to_vec_pretty(&entries).map_err(std::io::Error::from)?)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, &self.path)?;
+        self.entries = entries;
+        Ok(())
+    }
+}
+
+/// Sessions whose volume this entry must give back, or `None` when the program
+/// is not running and the entry has to wait.
+///
+/// The instance identifier contains the pid, so a restarted program is found by
+/// its exe. Windows starts it at the attenuated volume it closed with. A session
+/// at any other volume was already set by someone else and is left alone.
+fn sessions_to_restore<'a>(
+    entry: &RecoveryEntry,
+    sessions: &'a [SessionInfo],
+) -> Option<Vec<&'a SessionInfo>> {
+    let mut found: Vec<&SessionInfo> =
+        sessions.iter().filter(|s| s.instance_id == entry.instance_id).collect();
+    if found.is_empty() {
+        found = sessions.iter().filter(|s| s.exe == entry.exe).collect();
+    }
+    if found.is_empty() {
+        return None;
+    }
+    found.retain(|s| is_attenuated(s.volume));
+    Some(found)
+}
+
+/// Whether the session is at the volume Stentor sets while boosting.
+pub(crate) fn is_attenuated(volume: f32) -> bool {
+    (volume - BOOST_SESSION_VOLUME).abs() < BOOST_SESSION_VOLUME / 2.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(id: &str, exe: &str, volume: f32) -> SessionInfo {
+        SessionInfo {
+            pid: 1,
+            exe: PathBuf::from(exe),
+            device_id: "device".into(),
+            instance_id: id.into(),
+            volume,
+            muted: false,
+            active: true,
+        }
+    }
+
+    const PLAYER: &str = r"C:\Музыка\player.exe";
+
+    fn ids(entry: &RecoveryEntry, sessions: &[SessionInfo]) -> Option<Vec<String>> {
+        Some(sessions_to_restore(entry, sessions)?.iter().map(|s| s.instance_id.clone()).collect())
+    }
+
+    #[test]
+    fn attenuated_session_is_restored() {
+        let sessions =
+            [session("a", PLAYER, BOOST_SESSION_VOLUME), session("b", PLAYER, BOOST_SESSION_VOLUME)];
+        assert_eq!(ids(&entry("a", 0.3, false), &sessions), Some(vec!["a".into()]));
+    }
+
+    #[test]
+    fn restarted_program_is_found_by_exe() {
+        let sessions = [
+            session("new", PLAYER, BOOST_SESSION_VOLUME),
+            session("other", r"C:\other.exe", BOOST_SESSION_VOLUME),
+        ];
+        assert_eq!(ids(&entry("old", 0.3, false), &sessions), Some(vec!["new".into()]));
+    }
+
+    #[test]
+    fn volume_changed_by_the_user_is_left_alone() {
+        for volume in [0.0, 0.01, 0.5] {
+            assert_eq!(ids(&entry("a", 0.3, false), &[session("a", PLAYER, volume)]), Some(vec![]));
+            assert_eq!(ids(&entry("old", 0.3, false), &[session("new", PLAYER, volume)]), Some(vec![]));
+        }
+    }
+
+    #[test]
+    fn closed_program_waits() {
+        assert_eq!(ids(&entry("a", 0.3, false), &[session("x", r"C:\other.exe", 0.5)]), None);
+    }
+
+    fn entry(id: &str, volume: f32, muted: bool) -> RecoveryEntry {
+        RecoveryEntry {
+            exe: PathBuf::from(r"C:\Музыка\player.exe"),
+            device_id: "device".into(),
+            instance_id: id.into(),
+            volume,
+            muted,
+        }
+    }
+
+    fn temp() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        // The folder does not exist yet, as on the first start.
+        let path = dir.path().join("stentor").join("recovery.json");
+        (dir, path)
+    }
+
+    #[test]
+    fn entry_survives_reopening() {
+        let (_dir, path) = temp();
+        Recovery::open(&path).unwrap().remember(entry("a", 0.3, true)).unwrap();
+        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("a", 0.3, true)]);
+    }
+
+    #[test]
+    fn first_remembered_volume_wins() {
+        let (_dir, path) = temp();
+        let mut recovery = Recovery::open(&path).unwrap();
+        recovery.remember(entry("a", 0.3, false)).unwrap();
+        recovery.remember(entry("a", 0.001, false)).unwrap();
+        assert_eq!(recovery.entries(), [entry("a", 0.3, false)]);
+        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("a", 0.3, false)]);
+    }
+
+    #[test]
+    fn forgotten_entry_is_gone_from_the_file() {
+        let (_dir, path) = temp();
+        let mut recovery = Recovery::open(&path).unwrap();
+        recovery.remember(entry("a", 0.3, false)).unwrap();
+        recovery.remember(entry("b", 0.4, false)).unwrap();
+        recovery.forget("a").unwrap();
+        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("b", 0.4, false)]);
+    }
+
+    #[test]
+    fn failed_restore_keeps_only_its_own_entry() {
+        let (_dir, path) = temp();
+        let mut recovery = Recovery::open(&path).unwrap();
+        recovery.remember(entry("gone", 0.3, false)).unwrap();
+        recovery.remember(entry("here", 0.4, false)).unwrap();
+        let mut restored = Vec::new();
+        recovery
+            .restore_with(|e| {
+                if e.instance_id == "gone" {
+                    return Err(AudioError::SessionNotFound(e.instance_id.clone()));
+                }
+                restored.push(e.volume);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(restored, [0.4]);
+        assert_eq!(recovery.entries(), [entry("gone", 0.3, false)]);
+        assert_eq!(Recovery::open(&path).unwrap().entries(), [entry("gone", 0.3, false)]);
+    }
+
+    #[test]
+    fn broken_file_is_kept_as_bad() {
+        let (_dir, path) = temp();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(Recovery::open(&path).unwrap().entries().is_empty());
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(path.with_extension("json.bad")).unwrap(), "{ not json");
+    }
+}

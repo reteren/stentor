@@ -6,8 +6,10 @@
 
 mod error;
 mod process_tree;
+mod recovery;
 mod sessions;
 
 pub use error::AudioError;
 pub use process_tree::{capture_roots, in_tree, parent_map};
-pub use sessions::{list_sessions, set_session_state, SessionInfo, EVENT_CONTEXT};
+pub use recovery::{Recovery, RecoveryEntry};
+pub use sessions::{list_sessions, set_session_state, SessionInfo, SessionVolume, EVENT_CONTEXT};
