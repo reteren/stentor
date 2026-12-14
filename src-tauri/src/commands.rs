@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use stentor_core::{Color, KeyPress, ThemeColor};
+use stentor_core::{Color, Ducking, KeyPress, Settings, ThemeColor};
 use tauri::{ipc::Response, AppHandle, State};
 
 use crate::app_state::{AppState, SettingsView, View};
@@ -75,6 +75,20 @@ pub fn set_hotkey(app: AppHandle, press: KeyPress) {
     hotkey::record(&app, &press);
 }
 
+/// `last` is false while the user still drags a slider.
+#[tauri::command]
+pub fn set_ducking(app: AppHandle, state: State<AppState>, ducking: Ducking, last: bool) {
+    let ducking = ducking.sane();
+    state.with_mixer(|m| m.set_ducking(ducking.clone()));
+    let change = |s: &mut Settings| s.ducking = ducking;
+    if last {
+        state.change_settings(&app, change);
+    } else {
+        state.preview_settings(change);
+    }
+    state.send_settings(&app);
+}
+
 #[tauri::command]
 pub fn choose_theme(app: AppHandle, state: State<AppState>, id: &str) {
     state.change_settings(&app, |s| s.themes.choose(id));
@@ -84,7 +98,7 @@ pub fn choose_theme(app: AppHandle, state: State<AppState>, id: &str) {
 /// `last` is false while the user still drags through the colors.
 #[tauri::command]
 pub fn set_theme_color(app: AppHandle, state: State<AppState>, which: ThemeColor, color: Color, last: bool) {
-    let change = |s: &mut stentor_core::Settings| s.themes.set_color(which, color, window::windows_is_dark());
+    let change = |s: &mut Settings| s.themes.set_color(which, color, window::windows_is_dark());
     if last {
         state.change_settings(&app, change);
     } else {

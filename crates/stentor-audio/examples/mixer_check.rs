@@ -15,7 +15,7 @@ use common::{session_of, Recorder, Res, Source};
 use stentor_audio::{
     list_sessions, set_session_state, Mixer, MixerEvent, MixerState, ProgramState, Recovery,
 };
-use stentor_core::BOOST_SESSION_VOLUME;
+use stentor_core::{Ducking, BOOST_SESSION_VOLUME};
 
 const TONE_PEAK: f32 = 0.004;
 const SAFE_OUTPUT: f32 = 0.01;
@@ -95,14 +95,14 @@ fn main() -> Res {
     let before = others(&id)?;
 
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let mixer = Mixer::start(&recovery, None, BTreeMap::new(), {
+    let mixer = Mixer::start(&recovery, None, BTreeMap::new(), Ducking::default(), {
         let seen = seen.clone();
         move |event| {
             let mut seen = seen.lock().unwrap();
             match event {
                 MixerEvent::State(state) => seen.state = state,
                 MixerEvent::Boosts(boosts) => seen.boosts = boosts,
-                MixerEvent::Boosting(boosting) => seen.boosting = boosting,
+                MixerEvent::NeedsGuard(boosting) => seen.boosting = boosting,
             }
         }
     })?;

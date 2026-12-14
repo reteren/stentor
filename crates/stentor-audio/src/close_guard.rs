@@ -1,5 +1,5 @@
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle as StdHandle};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use windows::core::PCWSTR;
@@ -10,22 +10,27 @@ use windows::Win32::System::Threading::{
 };
 
 use crate::process_tree::OwnedHandle;
-use crate::recovery::is_attenuated;
+use crate::recovery::is_ours;
 use crate::{AudioError, SessionInfo, SessionVolume};
 
-/// Gives the volume back at the moment an attenuated program exits.
+/// Gives the volume back at the moment a boosted or ducked program exits.
 ///
 /// Windows remembers the volume a program closed with, and there is less than
 /// a millisecond to correct it (`docs/RESEARCH.md`). It usually works but not
 /// always, so the recovery entry must stay until the program is seen again.
 pub(crate) struct CloseGuard {
     cancel: StdHandle,
+    /// Volume to give back and the lowest ducked one.
+    target: Arc<Mutex<(f32, Option<f32>)>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl CloseGuard {
-    /// Start before attenuating. `volume` is the one to give back.
-    pub fn start(session: &SessionInfo, volume: f32) -> Result<Self, AudioError> {
+    /// Start before changing the volume. `volume` is the one to give back,
+    /// `ducked_to` the lowest one that ducking will set.
+    pub fn start(session: &SessionInfo, volume: f32, ducked_to: Option<f32>) -> Result<Self, AudioError> {
+        let target = Arc::new(Mutex::new((volume, ducked_to)));
+        let target_for_thread = target.clone();
         // SAFETY: plain call; the new handle is owned by `cancel` alone.
         let cancel =
             unsafe { StdHandle::from_raw_handle(CreateEventW(None, true, false, PCWSTR::null())?.0) };
@@ -53,12 +58,18 @@ impl CloseGuard {
                 let events = [process.0, HANDLE(cancel_for_thread.as_raw_handle())];
                 WaitForMultipleObjects(&events, false, INFINITE) == WAIT_OBJECT_0
             };
-            if exited && held.get().is_ok_and(|(now, _)| is_attenuated(now)) {
+            let (volume, ducked_to) = *target_for_thread.lock().unwrap_or_else(PoisonError::into_inner);
+            if exited && held.get().is_ok_and(|(now, _)| is_ours(now, volume, ducked_to)) {
                 let _ = held.set_volume(volume);
             }
         })?;
         ready_rx.recv().unwrap_or(Err(AudioError::ThreadPanicked))?;
-        Ok(Self { cancel, thread: Some(thread) })
+        Ok(Self { cancel, target, thread: Some(thread) })
+    }
+
+    /// The slider moved meanwhile.
+    pub fn update(&self, volume: f32, ducked_to: Option<f32>) {
+        *self.target.lock().unwrap_or_else(PoisonError::into_inner) = (volume, ducked_to);
     }
 }
 

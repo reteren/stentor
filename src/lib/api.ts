@@ -12,6 +12,8 @@ export interface Program {
   /** 0..2 */
   volume: number
   muted: boolean
+  /** What is heard now: less than `volume` while somebody talks. */
+  level: number
   active: boolean
   problem: string | null
 }
@@ -28,6 +30,18 @@ export interface View {
   notice: string | null
 }
 
+export type Role = 'voice' | 'quieter'
+
+export interface Ducking {
+  on: boolean
+  roles: Record<string, Role>
+  threshold_db: number
+  /** 0.05..1 */
+  depth: number
+  down_ms: number
+  back_ms: number
+}
+
 export type ThemeColor = 'background' | 'panel' | 'text' | 'accent' | 'boost'
 export type ThemeColors = Record<ThemeColor, string>
 
@@ -39,6 +53,8 @@ export interface Settings {
   hotkey: string
   recording: boolean
   hotkey_problem: string | null
+  ducking: Ducking
+  role_names: Record<string, string>
   themes: { id: string; name: string; colors: ThemeColors }[]
   theme: string
   own_theme: boolean
@@ -71,6 +87,7 @@ export const setDefaultDevice = (device: string | null) => invoke('set_default_d
 export const setAutostart = (on: boolean) => invoke('set_autostart', { on })
 export const recordHotkey = (on: boolean) => invoke('record_hotkey', { on })
 export const setHotkey = (press: KeyPress) => invoke('set_hotkey', { press })
+export const setDucking = (ducking: Ducking, last = true) => invoke('set_ducking', { ducking, last })
 export const chooseTheme = (id: string) => invoke('choose_theme', { id })
 export const setThemeColor = (which: ThemeColor, color: string, last: boolean) =>
   invoke('set_theme_color', { which, color, last })

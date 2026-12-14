@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use windows::core::{Interface, GUID, HSTRING, PWSTR};
 use windows::Win32::Foundation::{MAX_PATH, S_OK};
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     eMultimedia, eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
     IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
@@ -70,6 +71,12 @@ impl SessionVolume {
     pub fn get(&self) -> Result<(f32, bool), AudioError> {
         // SAFETY: plain COM calls.
         unsafe { Ok((self.0.GetMasterVolume()?, self.0.GetMute()?.as_bool())) }
+    }
+
+    /// Loudest sample of the last few milliseconds.
+    pub fn peak(&self) -> Result<f32, AudioError> {
+        // SAFETY: plain COM calls.
+        unsafe { Ok(self.0.cast::<IAudioMeterInformation>()?.GetPeakValue()?) }
     }
 
     pub fn set(&self, volume: f32, muted: bool) -> Result<(), AudioError> {

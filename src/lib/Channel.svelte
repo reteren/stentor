@@ -18,6 +18,8 @@
   const volume = $derived(held ?? program.volume)
   const percent = $derived(Math.round(volume * 100))
   const boosted = $derived(percent > 100)
+  /** The cap stays where the user put it, the filled part shows what is heard. */
+  const heard = $derived(volume * (program.volume > 0 ? program.level / program.volume : 1) * 100)
 
   function move(next: number) {
     held = next
@@ -121,8 +123,8 @@
       ondblclick={reset}
     >
       <div class="track" bind:this={track}>
-        <i class="fill" style:height="{Math.min(percent, 100) / 2}%"></i>
-        <i class="fill hot" style:height="{Math.max(percent - 100, 0) / 2}%"></i>
+        <i class="fill" style:height="{Math.min(heard, 100) / 2}%"></i>
+        <i class="fill hot" style:height="{Math.max(heard - 100, 0) / 2}%"></i>
         <i class="unity"></i>
         <i class="cap" style:bottom="{volume * 50}%"></i>
       </div>

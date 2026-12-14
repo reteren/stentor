@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Themes;
+use crate::{Ducking, Themes};
 
 /// User settings, kept in `settings.json`. Unknown and missing fields are fine,
 /// so old and new versions can read each other's file.
@@ -15,6 +15,7 @@ pub struct Settings {
     pub device: Option<String>,
     /// Volumes above 100 % by program. Windows itself remembers the lower ones.
     pub boosts: BTreeMap<String, f32>,
+    pub ducking: Ducking,
     pub themes: Themes,
     /// Starting with Windows was turned on once. From then on Windows keeps the
     /// answer and the user decides.
@@ -27,6 +28,7 @@ impl Default for Settings {
             hotkey: "Ctrl+J".into(),
             device: None,
             boosts: BTreeMap::new(),
+            ducking: Ducking::default(),
             themes: Themes::default(),
             autostart_decided: false,
         }

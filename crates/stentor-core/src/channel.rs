@@ -9,7 +9,8 @@ const BOOST_LINGER: Duration = Duration::from_secs(1);
 /// What the engine has to do for one program now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Step {
-    /// Not boosted: set the Windows sessions to this volume.
+    /// Not boosted: set the Windows sessions to this volume. Above 1 only while
+    /// ducked, as the volume to duck from.
     Sessions(f32),
     /// Start the boost with this gain.
     StartBoost(f32),
@@ -63,8 +64,13 @@ impl Channel {
         self.low_since = None;
     }
 
-    pub fn next(&mut self, now: Instant) -> Step {
+    /// While `ducked`, boosts neither start nor end: the ducked volume is mostly
+    /// within reach of Windows, and a switch would be heard in the quiet.
+    pub fn next(&mut self, now: Instant, ducked: bool) -> Step {
         if !self.boosted {
+            if ducked {
+                return Step::Sessions(self.volume);
+            }
             return match plan_volume(self.volume, 1.0).boost_gain {
                 // Nothing to capture from a muted program.
                 Some(gain) if !self.muted => Step::StartBoost(gain),
@@ -73,7 +79,7 @@ impl Channel {
         }
         if self.volume > 1.0 {
             self.low_since = None;
-        } else if now.duration_since(*self.low_since.get_or_insert(now)) >= BOOST_LINGER {
+        } else if now.duration_since(*self.low_since.get_or_insert(now)) >= BOOST_LINGER && !ducked {
             return Step::StopBoost(self.volume);
         }
         Step::Gain(self.volume / BOOST_SESSION_VOLUME)
@@ -98,44 +104,53 @@ mod tests {
 
     #[test]
     fn up_to_100_percent_windows_is_enough() {
-        assert_eq!(Channel::new(0.4, false).next(at(0)), Step::Sessions(0.4));
-        assert_eq!(Channel::new(1.0, true).next(at(0)), Step::Sessions(1.0));
+        assert_eq!(Channel::new(0.4, false).next(at(0), false), Step::Sessions(0.4));
+        assert_eq!(Channel::new(1.0, true).next(at(0), false), Step::Sessions(1.0));
     }
 
     #[test]
     fn above_100_percent_starts_the_boost() {
-        assert_eq!(Channel::new(1.5, false).next(at(0)), Step::StartBoost(1.5 / BOOST_SESSION_VOLUME));
+        assert_eq!(Channel::new(1.5, false).next(at(0), false), Step::StartBoost(1.5 / BOOST_SESSION_VOLUME));
     }
 
     #[test]
     fn muted_program_waits_at_100_percent() {
-        assert_eq!(Channel::new(1.5, true).next(at(0)), Step::Sessions(1.0));
+        assert_eq!(Channel::new(1.5, true).next(at(0), false), Step::Sessions(1.0));
     }
 
     #[test]
     fn mute_does_not_end_a_running_boost() {
         let mut channel = boosted(1.5);
         channel.set_muted(true);
-        assert_eq!(channel.next(at(0)), Step::Gain(1.5 / BOOST_SESSION_VOLUME));
+        assert_eq!(channel.next(at(0), false), Step::Gain(1.5 / BOOST_SESSION_VOLUME));
     }
 
     #[test]
     fn boost_ends_after_a_second_below_100_percent() {
         let mut channel = boosted(1.5);
         channel.set_volume(0.8);
-        assert_eq!(channel.next(at(0)), Step::Gain(0.8 / BOOST_SESSION_VOLUME));
-        assert_eq!(channel.next(at(999)), Step::Gain(0.8 / BOOST_SESSION_VOLUME));
-        assert_eq!(channel.next(at(1000)), Step::StopBoost(0.8));
+        assert_eq!(channel.next(at(0), false), Step::Gain(0.8 / BOOST_SESSION_VOLUME));
+        assert_eq!(channel.next(at(999), false), Step::Gain(0.8 / BOOST_SESSION_VOLUME));
+        assert_eq!(channel.next(at(1000), false), Step::StopBoost(0.8));
     }
 
     #[test]
     fn crossing_100_percent_again_keeps_the_boost() {
         let mut channel = boosted(0.8);
-        channel.next(at(0));
+        channel.next(at(0), false);
         channel.set_volume(1.2);
-        channel.next(at(900));
+        channel.next(at(900), false);
         channel.set_volume(0.9);
-        assert_eq!(channel.next(at(1100)), Step::Gain(0.9 / BOOST_SESSION_VOLUME));
+        assert_eq!(channel.next(at(1100), false), Step::Gain(0.9 / BOOST_SESSION_VOLUME));
+    }
+
+    #[test]
+    fn boost_neither_starts_nor_ends_while_ducked() {
+        assert_eq!(Channel::new(1.5, false).next(at(0), true), Step::Sessions(1.5));
+        let mut channel = boosted(0.8);
+        channel.next(at(0), true);
+        assert_eq!(channel.next(at(5000), true), Step::Gain(0.8 / BOOST_SESSION_VOLUME));
+        assert_eq!(channel.next(at(5000), false), Step::StopBoost(0.8));
     }
 
     #[test]

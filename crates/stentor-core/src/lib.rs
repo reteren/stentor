@@ -5,6 +5,7 @@
 
 mod channel;
 mod color;
+mod ducking;
 mod gain;
 mod gain_ramp;
 mod hotkey;
@@ -18,6 +19,7 @@ mod volume_switch;
 
 pub use channel::{Channel, Step};
 pub use color::Color;
+pub use ducking::{Ducker, Ducking, Role};
 pub use gain::{plan_volume, VolumePlan, BOOST_SESSION_VOLUME, MAX_VOLUME};
 pub use gain_ramp::GainRamp;
 pub use hotkey::{hotkey, KeyPress};

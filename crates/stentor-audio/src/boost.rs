@@ -354,10 +354,11 @@ impl BoostStream {
             device_id: session.device_id.clone(),
             instance_id: session.instance_id.clone(),
             volume,
+            ducked_to: None,
         })?;
         self.sessions.push(session.instance_id.clone());
         // Without the guard the recovery entry still gives the volume back later.
-        self.close_guards.extend(CloseGuard::start(session, volume));
+        self.close_guards.extend(CloseGuard::start(session, volume, None));
         match SessionVolume::open(&session.device_id, &session.instance_id) {
             Ok(control) => Ok(Some(control)),
             Err(AudioError::SessionNotFound(_)) => Ok(None),
@@ -547,7 +548,13 @@ mod tests {
     }
 
     fn saved(exe: &str, volume: f32) -> RecoveryEntry {
-        RecoveryEntry { exe: exe.into(), device_id: "device".into(), instance_id: "old".into(), volume }
+        RecoveryEntry {
+            exe: exe.into(),
+            device_id: "device".into(),
+            instance_id: "old".into(),
+            volume,
+            ducked_to: None,
+        }
     }
 
     #[test]

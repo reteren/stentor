@@ -14,6 +14,9 @@ pub struct RecoveryEntry {
     pub device_id: String,
     pub instance_id: String,
     pub volume: f32,
+    /// Lowest volume that ducking gives the session. `None` while boosted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ducked_to: Option<f32>,
 }
 
 /// Volumes that must be given back, mirrored to a file on every change so that
@@ -45,6 +48,17 @@ impl Recovery {
         self.replace(entries)
     }
 
+    /// [`remember`](Self::remember), but for a volume that still moves with the
+    /// slider: the new entry replaces the old one.
+    pub(crate) fn update(&mut self, entry: RecoveryEntry) -> Result<(), AudioError> {
+        let mut entries = self.entries.clone();
+        match entries.iter_mut().find(|e| e.instance_id == entry.instance_id) {
+            Some(old) => *old = entry,
+            None => entries.push(entry),
+        }
+        self.replace(entries)
+    }
+
     /// Drops the entry once its volume is given back.
     pub fn forget(&mut self, instance_id: &str) -> Result<(), AudioError> {
         let entries = self.entries.iter().filter(|e| e.instance_id != instance_id).cloned().collect();
@@ -69,17 +83,17 @@ impl Recovery {
     }
 
     /// [`restore_running`](Self::restore_running) for one device whose sessions
-    /// are at hand, without those that are boosted right now.
+    /// are at hand, without those that are boosted or ducked right now.
     pub(crate) fn restore_on(
         &mut self,
         device_id: &str,
         sessions: &[SessionInfo],
-        boosted: &[String],
+        held: &[String],
     ) -> Result<(), AudioError> {
         let sessions: Vec<SessionInfo> =
-            sessions.iter().filter(|s| !boosted.contains(&s.instance_id)).cloned().collect();
+            sessions.iter().filter(|s| !held.contains(&s.instance_id)).cloned().collect();
         self.restore_with(|entry| {
-            if entry.device_id != device_id || boosted.contains(&entry.instance_id) {
+            if entry.device_id != device_id || held.contains(&entry.instance_id) {
                 return Err(AudioError::SessionNotFound(entry.instance_id.clone()));
             }
             restore_entry(entry, &sessions)
@@ -147,13 +161,19 @@ fn sessions_to_restore<'a>(
     if found.is_empty() {
         return None;
     }
-    found.retain(|s| is_attenuated(s.volume));
+    found.retain(|s| is_ours(s.volume, entry.volume, entry.ducked_to));
     Some(found)
 }
 
 /// Whether the session is at the volume Stentor sets while boosting.
 pub(crate) fn is_attenuated(volume: f32) -> bool {
     (volume - BOOST_SESSION_VOLUME).abs() < BOOST_SESSION_VOLUME / 2.0
+}
+
+/// Whether Stentor, and not the user, left a session at the volume `now`.
+pub(crate) fn is_ours(now: f32, original: f32, ducked_to: Option<f32>) -> bool {
+    const ROUNDING: f32 = 0.001;
+    is_attenuated(now) || ducked_to.is_some_and(|low| now > low - ROUNDING && now < original - ROUNDING)
 }
 
 #[cfg(test)]
@@ -203,6 +223,17 @@ mod tests {
     }
 
     #[test]
+    fn ducked_session_is_restored_from_anywhere_on_the_way() {
+        let ducked = RecoveryEntry { ducked_to: Some(0.24), ..entry("a", 0.8) };
+        for volume in [0.24, 0.5, 0.79] {
+            assert_eq!(ids(&ducked, &[session("a", PLAYER, volume)]), Some(vec!["a".into()]), "{volume}");
+        }
+        for volume in [0.1, 0.8, 1.0] {
+            assert_eq!(ids(&ducked, &[session("a", PLAYER, volume)]), Some(vec![]), "{volume}");
+        }
+    }
+
+    #[test]
     fn closed_program_waits() {
         assert_eq!(ids(&entry("a", 0.3), &[session("x", r"C:\other.exe", 0.5)]), None);
     }
@@ -213,6 +244,7 @@ mod tests {
             device_id: "device".into(),
             instance_id: id.into(),
             volume,
+            ducked_to: None,
         }
     }
 

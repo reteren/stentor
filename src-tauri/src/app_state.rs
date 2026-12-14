@@ -1,11 +1,12 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use stentor_audio::{Mixer, MixerEvent, MixerState};
-use stentor_core::{load_json, save_json, Palette, Settings, Theme, ThemeColors};
+use stentor_audio::{program_name, Mixer, MixerEvent, MixerState};
+use stentor_core::{load_json, save_json, Ducking, Palette, Settings, Theme, ThemeColors};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::autostart::Autostart;
@@ -33,6 +34,9 @@ pub struct SettingsView {
     hotkey: String,
     recording: bool,
     hotkey_problem: Option<String>,
+    ducking: Ducking,
+    /// Names of the programs with a role, which may not run now.
+    role_names: BTreeMap<String, String>,
     themes: Vec<Theme>,
     /// Id of the theme in use.
     theme: String,
@@ -135,6 +139,13 @@ impl AppState {
             hotkey: hotkey::label(&settings.hotkey),
             recording: self.recording(),
             hotkey_problem: lock(&self.hotkey_problem).clone(),
+            role_names: settings
+                .ducking
+                .roles
+                .keys()
+                .map(|id| (id.clone(), program_name(Path::new(id))))
+                .collect(),
+            ducking: settings.ducking,
             themes: settings.themes.all(dark),
             own_theme: settings.themes.is_own(),
             palette: theme.colors.palette(),
@@ -203,7 +214,7 @@ impl AppState {
                 self.send_view(app);
             }
             MixerEvent::Boosts(boosts) => self.change_settings(app, |s| s.boosts = boosts),
-            MixerEvent::Boosting(true) => {
+            MixerEvent::NeedsGuard(true) => {
                 // Without a guard the next start of Stentor gives the volumes back.
                 let guard = std::env::current_exe().and_then(|exe| {
                     Command::new(exe)
@@ -214,7 +225,7 @@ impl AppState {
                 });
                 *lock(&self.guard) = guard.ok();
             }
-            MixerEvent::Boosting(false) => {
+            MixerEvent::NeedsGuard(false) => {
                 if let Some(mut guard) = lock(&self.guard).take() {
                     let _ = guard.kill();
                     let _ = guard.wait();
@@ -223,7 +234,7 @@ impl AppState {
         }
     }
 
-    /// Ends all boosts. The volumes are back when this returns.
+    /// Ends all boosts and ducking. The volumes are back when this returns.
     pub fn shut_down(&self) {
         let mixer = lock(&self.mixer).take();
         if let Some(mut mixer) = mixer {

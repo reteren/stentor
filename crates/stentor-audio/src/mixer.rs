@@ -5,20 +5,25 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use stentor_core::{Channel, Step, BOOST_SESSION_VOLUME};
+use stentor_core::{Channel, Ducker, Ducking, Role, Step, BOOST_SESSION_VOLUME};
 use wasapi::{DeviceEnumerator, Direction};
 
-use crate::recovery::is_attenuated;
+use crate::close_guard::CloseGuard;
+use crate::recovery::{is_attenuated, is_ours};
 use crate::sessions::exe_path;
 use crate::{
     capture_roots, in_tree, list_sessions, parent_map, program_name, AudioError, BoostStream, Recovery,
-    SessionInfo, SessionVolume, Supervision,
+    RecoveryEntry, SessionInfo, SessionVolume, Supervision,
 };
 
 /// While someone looks at the mixer or a program is boosted.
 const FAST: Duration = Duration::from_millis(100);
 /// In the tray: only new sessions and lost volumes matter.
 const SLOW: Duration = Duration::from_secs(1);
+/// How often the voice level is read while there is sound or ducking.
+const LISTEN: Duration = Duration::from_millis(20);
+/// The same while the voice program is silent.
+const LISTEN_IDLE: Duration = Duration::from_millis(100);
 const DEVICES_EVERY: Duration = Duration::from_secs(2);
 /// Pause after a boost that could not start.
 const RETRY_AFTER: Duration = Duration::from_secs(3);
@@ -41,6 +46,8 @@ pub struct ProgramState {
     /// 0..=2.
     pub volume: f32,
     pub muted: bool,
+    /// What is heard now: less than `volume` while somebody talks.
+    pub level: f32,
     /// Whether it is playing right now.
     pub active: bool,
     /// Why it cannot go above 100 %, if it cannot.
@@ -63,8 +70,8 @@ pub enum MixerEvent {
     State(MixerState),
     /// Volumes above 100 % to remember, by program.
     Boosts(BTreeMap<String, f32>),
-    /// The first boost started or the last one ended.
-    Boosting(bool),
+    /// Whether a crash from now on could leave a wrong volume behind.
+    NeedsGuard(bool),
 }
 
 enum Command {
@@ -72,6 +79,7 @@ enum Command {
     Muted(String, bool),
     Device(Option<String>),
     Watched(bool),
+    Ducking(Ducking),
     Stop,
 }
 
@@ -87,13 +95,14 @@ impl Mixer {
         recovery_file: &Path,
         device: Option<String>,
         boosts: BTreeMap<String, f32>,
+        ducking: Ducking,
         events: impl Fn(MixerEvent) + Send + 'static,
     ) -> Result<Self, AudioError> {
         let recovery = Recovery::open(recovery_file)?;
         let (commands, received) = mpsc::channel();
         let thread = std::thread::Builder::new().name("stentor-mixer".into()).spawn(move || {
             if wasapi::initialize_mta().is_ok() {
-                Engine::new(recovery, device, boosts, Box::new(events)).run(&received);
+                Engine::new(recovery, device, boosts, ducking, Box::new(events)).run(&received);
             }
         })?;
         Ok(Self { commands, thread: Some(thread) })
@@ -117,7 +126,11 @@ impl Mixer {
         self.send(Command::Watched(watched));
     }
 
-    /// Ends all boosts and gives the volumes back.
+    pub fn set_ducking(&self, ducking: Ducking) {
+        self.send(Command::Ducking(ducking));
+    }
+
+    /// Ends all boosts and ducking and gives the volumes back.
     pub fn stop(&mut self) {
         self.send(Command::Stop);
         if let Some(thread) = self.thread.take() {
@@ -142,9 +155,72 @@ impl Drop for Mixer {
 struct Live {
     info: SessionInfo,
     control: SessionVolume,
+    held: Option<Held>,
+    /// The real volume of a session that Windows opened at the ducked volume of
+    /// its program.
+    opened_for: Option<f32>,
+}
+
+/// A ducked session.
+struct Held {
+    /// Volume without ducking.
+    base: f32,
+    lowest: f32,
+    guard: Option<CloseGuard>,
 }
 
 impl Live {
+    /// Volume without ducking.
+    fn base(&self) -> f32 {
+        self.held.as_ref().map(|h| h.base).or(self.opened_for).unwrap_or(self.info.volume)
+    }
+
+    /// Sets the volume `volume`, which may be above 1, lowered by `duck`. Before
+    /// it gets lower, the real one is saved (D-006).
+    fn place(&mut self, volume: f32, duck: Duck, recovery: &mut Recovery) {
+        let base = volume.min(1.0);
+        if duck.factor >= 1.0 {
+            self.set_volume(base);
+            if self.info.volume == base {
+                self.opened_for = None;
+                self.let_go(recovery);
+            }
+            return;
+        }
+        let lowest = base * duck.depth;
+        if self.held.as_ref().is_none_or(|h| h.base != base || h.lowest != lowest) {
+            let entry = RecoveryEntry {
+                exe: self.info.exe.clone(),
+                device_id: self.info.device_id.clone(),
+                instance_id: self.info.instance_id.clone(),
+                volume: base,
+                ducked_to: Some(lowest),
+            };
+            if recovery.update(entry).is_err() {
+                return;
+            }
+            // Without the guard the entry still gives the volume back later.
+            let guard = match self.held.take().and_then(|h| h.guard) {
+                Some(guard) => {
+                    guard.update(base, Some(lowest));
+                    Some(guard)
+                }
+                None => CloseGuard::start(&self.info, base, Some(lowest)).ok(),
+            };
+            self.held = Some(Held { base, lowest, guard });
+            self.opened_for = None;
+        }
+        self.set_volume((volume * duck.factor).min(1.0));
+    }
+
+    /// The volume is right as it is now.
+    fn let_go(&mut self, recovery: &mut Recovery) {
+        if self.held.take().is_some() {
+            // If the file cannot be written, the entry goes with a later change.
+            let _ = recovery.forget(&self.info.instance_id);
+        }
+    }
+
     fn set_volume(&mut self, volume: f32) {
         if self.info.volume != volume && self.control.set_volume(volume).is_ok() {
             self.info.volume = volume;
@@ -158,6 +234,18 @@ impl Live {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Duck {
+    /// 1 is the full volume.
+    factor: f32,
+    /// Where the factor goes while somebody talks.
+    depth: f32,
+}
+
+impl Duck {
+    const NONE: Self = Self { factor: 1.0, depth: 1.0 };
+}
+
 struct Program {
     id: String,
     name: String,
@@ -165,6 +253,11 @@ struct Program {
     /// Set here or restored from the settings. Until then the program is only
     /// shown and Windows decides.
     ours: bool,
+    role: Option<Role>,
+    duck: Duck,
+    /// The user set a volume in the Windows mixer while it was ducked. It is
+    /// left alone until the talking is over.
+    released: bool,
     sessions: Vec<Live>,
     streams: Vec<BoostStream>,
     problem: Option<String>,
@@ -178,11 +271,39 @@ impl Program {
             name,
             channel: Channel::new(saved.unwrap_or(1.0), false),
             ours: saved.is_some(),
+            role: None,
+            duck: Duck::NONE,
+            released: false,
             sessions: Vec::new(),
             streams: Vec::new(),
             problem: None,
             retry_at: None,
         }
+    }
+
+    fn set_duck(&mut self, duck: Duck) {
+        self.duck = if self.role == Some(Role::Quieter) { duck } else { Duck::NONE };
+        self.released &= self.duck.factor < 1.0;
+    }
+
+    fn duck_now(&self) -> Duck {
+        if self.released {
+            Duck::NONE
+        } else {
+            self.duck
+        }
+    }
+
+    /// Loudest sound of a voice program that can be heard.
+    fn voice(&self) -> f32 {
+        if self.role != Some(Role::Voice) || self.channel.volume() == 0.0 {
+            return 0.0;
+        }
+        self.sessions
+            .iter()
+            .filter(|live| !live.info.muted)
+            .filter_map(|live| live.control.peak().ok())
+            .fold(0.0, f32::max)
     }
 
     fn end_boost(&mut self, volume: f32, recovery: &mut Recovery) {
@@ -200,27 +321,34 @@ impl Program {
 
     /// Brings Windows in line with the channel.
     fn apply(&mut self, device: &str, parents: &HashMap<u32, u32>, recovery: &mut Recovery) {
+        let duck = self.duck_now();
         if !self.ours {
+            for live in &mut self.sessions {
+                live.place(live.base(), duck, recovery);
+            }
             return;
         }
         let now = Instant::now();
         for live in &mut self.sessions {
             live.set_muted(self.channel.muted());
         }
-        match self.channel.next(now) {
-            Step::Sessions(volume) => self.set_sessions(volume),
-            Step::StartBoost(_) if self.retry_at.is_some_and(|at| now < at) => self.set_sessions(1.0),
+        match self.channel.next(now, duck.factor < 1.0) {
+            Step::Sessions(volume) => self.set_sessions(volume, recovery),
+            Step::StartBoost(_) if self.retry_at.is_some_and(|at| now < at) => {
+                self.set_sessions(1.0, recovery)
+            }
             Step::StartBoost(gain) => {
                 self.start_streams(device, gain, parents, recovery);
                 if self.streams.is_empty() {
                     self.retry_at = Some(now + RETRY_AFTER);
-                    self.set_sessions(1.0);
+                    self.set_sessions(1.0, recovery);
                 } else {
                     self.retry_at = None;
                     self.channel.set_boosted(true);
                 }
             }
             Step::Gain(gain) => {
+                let gain = gain * duck.factor;
                 for stream in &self.streams {
                     stream.set_gain(gain);
                 }
@@ -228,14 +356,15 @@ impl Program {
             }
             Step::StopBoost(volume) => {
                 self.end_boost(volume, recovery);
-                self.set_sessions(volume);
+                self.set_sessions(volume, recovery);
             }
         }
     }
 
-    fn set_sessions(&mut self, volume: f32) {
+    fn set_sessions(&mut self, volume: f32, recovery: &mut Recovery) {
+        let duck = self.duck_now();
         for live in &mut self.sessions {
-            live.set_volume(volume);
+            live.place(volume, duck, recovery);
         }
     }
 
@@ -297,6 +426,10 @@ impl Program {
                         && !is_attenuated(session.volume)
                     {
                         new_volume = Some(session.volume);
+                        if live.held.is_some() {
+                            self.released = true;
+                            live.let_go(recovery);
+                        }
                     }
                     if live.info.muted != session.muted {
                         new_mute = Some(session.muted);
@@ -305,15 +438,21 @@ impl Program {
                 }
                 None => {
                     if let Ok(control) = SessionVolume::open(&session.device_id, &session.instance_id) {
-                        self.sessions.push(Live { info: session.clone(), control });
+                        let opened_for = recovery
+                            .entries()
+                            .iter()
+                            .filter(|e| e.exe == session.exe && e.device_id == session.device_id)
+                            .find(|e| e.ducked_to.is_some() && is_ours(session.volume, e.volume, e.ducked_to))
+                            .map(|e| e.volume);
+                        self.sessions.push(Live { info: session.clone(), control, held: None, opened_for });
                     }
                 }
             }
         }
 
         if !self.ours {
-            if let Some(shown) = own.iter().find(|s| s.active).or(own.first()) {
-                self.channel = Channel::new(shown.volume, shown.muted);
+            if let Some(shown) = self.sessions.iter().find(|l| l.info.active).or(self.sessions.first()) {
+                self.channel = Channel::new(shown.base(), shown.info.muted);
             }
             return;
         }
@@ -342,6 +481,7 @@ impl Program {
             name: self.name.clone(),
             volume: self.channel.volume(),
             muted: self.channel.muted(),
+            level: self.channel.volume() * self.duck_now().factor,
             active: self.sessions.iter().any(|s| s.info.active),
             problem: self.problem.clone(),
         }
@@ -352,6 +492,21 @@ impl Program {
 struct DeviceMixer {
     id: String,
     programs: Vec<Program>,
+    refreshed: Option<Instant>,
+}
+
+impl DeviceMixer {
+    fn new(id: &str) -> Self {
+        Self { id: id.to_owned(), programs: Vec::new(), refreshed: None }
+    }
+
+    fn boosted(&self) -> bool {
+        self.programs.iter().any(|p| !p.streams.is_empty())
+    }
+
+    fn ducked(&self) -> bool {
+        self.programs.iter().flat_map(|p| &p.sessions).any(|live| live.held.is_some())
+    }
 }
 
 struct Engine {
@@ -360,11 +515,17 @@ struct Engine {
     chosen: Option<String>,
     boosts: BTreeMap<String, f32>,
     boosts_changed: Option<Instant>,
-    boosting: bool,
+    guarded: bool,
     watched: bool,
+    ducking: Ducking,
+    ducker: Ducker,
+    duck: Duck,
+    listened: Instant,
+    /// Whether the voice program made any sound the last time.
+    voice: bool,
     devices: Vec<DeviceState>,
     devices_read: Option<Instant>,
-    /// The shown device and others that still have boosts.
+    /// The shown device, others that still have boosts and, for ducking, all.
     mixers: Vec<DeviceMixer>,
     shown: Option<String>,
     parents: HashMap<u32, u32>,
@@ -379,6 +540,7 @@ impl Engine {
         recovery: Recovery,
         chosen: Option<String>,
         boosts: BTreeMap<String, f32>,
+        ducking: Ducking,
         events: Box<dyn Fn(MixerEvent)>,
     ) -> Self {
         Self {
@@ -387,8 +549,13 @@ impl Engine {
             chosen,
             boosts,
             boosts_changed: None,
-            boosting: false,
+            guarded: false,
             watched: false,
+            ducking: ducking.sane(),
+            ducker: Ducker::default(),
+            duck: Duck::NONE,
+            listened: Instant::now(),
+            voice: false,
             devices: Vec::new(),
             devices_read: None,
             mixers: Vec::new(),
@@ -406,13 +573,18 @@ impl Engine {
         self.refresh();
         let mut refreshed = Instant::now();
         loop {
-            let every = if self.watched || self.boosting { FAST } else { SLOW };
-            let first = match commands.recv_timeout(every.saturating_sub(refreshed.elapsed())) {
+            let changing = self.mixers.iter().any(|m| m.boosted() || m.ducked());
+            let every = if self.watched || changing { FAST } else { SLOW };
+            let mut wait = every.saturating_sub(refreshed.elapsed());
+            if let Some(listen) = self.listen_every() {
+                wait = wait.min(listen.saturating_sub(self.listened.elapsed()));
+            }
+            let first = match commands.recv_timeout(wait) {
                 Ok(command) => Some(command),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
             };
-            let mut refresh = first.is_none();
+            let mut refresh = false;
             let mut moved = HashSet::new();
             for command in first.into_iter().chain(commands.try_iter()) {
                 match command {
@@ -443,16 +615,21 @@ impl Engine {
                         self.watched = watched;
                         refresh = true;
                     }
+                    Command::Ducking(ducking) => {
+                        self.ducking = ducking.sane();
+                        refresh = true;
+                    }
                     Command::Stop => return self.finish(),
                 }
             }
             if refresh || refreshed.elapsed() >= every {
                 self.refresh();
                 refreshed = Instant::now();
-            } else {
+            } else if !moved.is_empty() {
                 // Between refreshes the slider must feel direct.
                 self.apply_moved(&moved);
             }
+            self.listen();
         }
         self.finish();
     }
@@ -462,13 +639,62 @@ impl Engine {
             if !program.streams.is_empty() {
                 program.end_boost(program.channel.volume().min(1.0), &mut self.recovery);
             }
+            for live in program.sessions.iter_mut().filter(|live| live.held.is_some()) {
+                live.place(live.base(), Duck::NONE, &mut self.recovery);
+            }
         }
         if self.boosts_changed.is_some() {
             (self.events)(MixerEvent::Boosts(self.boosts));
         }
-        if self.boosting {
-            (self.events)(MixerEvent::Boosting(false));
+        if self.guarded {
+            (self.events)(MixerEvent::NeedsGuard(false));
         }
+    }
+
+    /// Whether anybody can be ducked by anybody.
+    fn ducking_is_set_up(&self) -> bool {
+        let has = |role| self.ducking.roles.values().any(|r| *r == role);
+        self.ducking.on && has(Role::Voice) && has(Role::Quieter)
+    }
+
+    /// Whether a program with this role runs now.
+    fn runs(&self, role: Role) -> bool {
+        self.mixers.iter().flat_map(|m| &m.programs).any(|p| p.role == Some(role))
+    }
+
+    fn listen_every(&self) -> Option<Duration> {
+        if self.duck.factor < 1.0 || self.voice {
+            Some(LISTEN)
+        } else if self.runs(Role::Voice) && self.runs(Role::Quieter) {
+            Some(LISTEN_IDLE)
+        } else {
+            None
+        }
+    }
+
+    /// Hears the voice programs and moves the volume of the quieter ones.
+    fn listen(&mut self) {
+        let programs = self.mixers.iter().flat_map(|m| &m.programs);
+        let peak = programs.map(Program::voice).fold(0.0, f32::max);
+        self.voice = peak > 0.0;
+        let passed = self.listened.elapsed();
+        self.listened = Instant::now();
+        // One loud reading after a long wait is not a long sound.
+        let passed = if self.voice { passed.min(LISTEN * 2) } else { passed };
+        let factor = self.ducker.tick(peak, passed, &self.ducking);
+        let duck = Duck { factor, depth: self.ducking.depth };
+        if factor == self.duck.factor {
+            self.duck = duck;
+            return;
+        }
+        self.duck = duck;
+        for mixer in &mut self.mixers {
+            for program in mixer.programs.iter_mut().filter(|p| p.role == Some(Role::Quieter)) {
+                program.set_duck(duck);
+                program.apply(&mixer.id, &self.parents, &mut self.recovery);
+            }
+        }
+        self.report();
     }
 
     fn shown_program(&mut self, id: &str) -> Option<&mut Program> {
@@ -496,12 +722,24 @@ impl Engine {
             Some(id) if self.devices.iter().any(|d| d.id == *id) => Some(id.clone()),
             _ => default_device().ok(),
         };
-        if let Some(shown) = &self.shown {
-            if !self.mixers.iter().any(|m| m.id == *shown) {
-                self.mixers.push(DeviceMixer { id: shown.clone(), programs: Vec::new() });
+        let mut wanted: Vec<String> = self.shown.iter().cloned().collect();
+        // People listen to voices and music on different devices.
+        if self.ducking_is_set_up() {
+            wanted.extend(self.devices.iter().map(|d| d.id.clone()));
+        }
+        for id in &wanted {
+            if !self.mixers.iter().any(|m| m.id == *id) {
+                self.mixers.push(DeviceMixer::new(id));
             }
         }
         for mut mixer in std::mem::take(&mut self.mixers) {
+            let in_use = self.shown.as_ref() == Some(&mixer.id) || mixer.boosted() || mixer.ducked();
+            if !in_use && wanted.contains(&mixer.id) && mixer.refreshed.is_some_and(|at| at.elapsed() < SLOW)
+            {
+                self.mixers.push(mixer);
+                continue;
+            }
+            mixer.refreshed = Some(Instant::now());
             if self.refresh_device(&mut mixer).is_err() {
                 // The device is gone. Saved volumes wait in the recovery file.
                 for program in &mut mixer.programs {
@@ -510,8 +748,7 @@ impl Engine {
                 self.devices_read = None;
                 continue;
             }
-            let boosted = mixer.programs.iter().any(|p| !p.streams.is_empty());
-            if boosted || self.shown.as_ref() == Some(&mixer.id) {
+            if wanted.contains(&mixer.id) || mixer.boosted() || mixer.ducked() {
                 self.mixers.push(mixer);
             }
         }
@@ -524,11 +761,12 @@ impl Engine {
             self.parents = parent_map()?;
         }
 
-        // A program that closed while boosted may open almost silent (D-006).
-        let boosted: Vec<String> =
-            mixer.programs.iter().flat_map(|p| &p.streams).flat_map(|s| s.sessions()).cloned().collect();
+        // A program that closed while boosted or ducked may open almost silent (D-006).
+        let boosted = mixer.programs.iter().flat_map(|p| &p.streams).flat_map(|s| s.sessions());
+        let ducked = mixer.programs.iter().flat_map(|p| &p.sessions).filter(|live| live.held.is_some());
+        let held: Vec<String> = boosted.chain(ducked.map(|live| &live.info.instance_id)).cloned().collect();
         let waiting = self.recovery.entries().len();
-        self.recovery.restore_on(&mixer.id, &sessions, &boosted)?;
+        self.recovery.restore_on(&mixer.id, &sessions, &held)?;
         if self.recovery.entries().len() != waiting {
             sessions = list_sessions(Some(&mixer.id))?;
         }
@@ -554,16 +792,25 @@ impl Engine {
         }
         mixer.programs.retain(|p| by_program.iter().any(|(id, _)| *id == p.id));
 
+        // Elsewhere the remembered boosts wait until the user looks there.
+        let shown = self.shown.as_ref() == Some(&mixer.id);
         for (id, own) in &by_program {
+            let saved = self.boosts.get(id).copied().filter(|_| shown);
             let index = match mixer.programs.iter().position(|p| p.id == *id) {
                 Some(index) => index,
                 None => {
-                    let program = Program::new(id, self.name(id), self.boosts.get(id).copied());
+                    let program = Program::new(id, self.name(id), saved);
                     mixer.programs.push(program);
                     mixer.programs.len() - 1
                 }
             };
             let program = &mut mixer.programs[index];
+            if let (false, Some(saved)) = (program.ours, saved) {
+                program.channel = Channel::new(saved, program.channel.muted());
+                program.ours = true;
+            }
+            program.role = self.ducking.role(id);
+            program.set_duck(self.duck);
             if program.channel.volume() > 1.0 {
                 if let Some(other) = other_program(id, own, &by_program, &self.parents) {
                     let other = self.name(other);
@@ -631,10 +878,13 @@ impl Engine {
             (self.events)(MixerEvent::Boosts(self.boosts.clone()));
         }
 
-        let boosting = self.mixers.iter().flat_map(|m| &m.programs).any(|p| !p.streams.is_empty());
-        if boosting != self.boosting {
-            self.boosting = boosting;
-            (self.events)(MixerEvent::Boosting(boosting));
+        // While somebody could start to talk the guard stays, or every sentence
+        // would start a process.
+        let guarded = self.mixers.iter().any(|m| m.boosted() || m.ducked())
+            || (self.runs(Role::Voice) && self.runs(Role::Quieter));
+        if guarded != self.guarded {
+            self.guarded = guarded;
+            (self.events)(MixerEvent::NeedsGuard(guarded));
         }
 
         let state = MixerState {

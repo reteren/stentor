@@ -73,7 +73,7 @@
       </main>
     {/if}
     {#if settings.open}
-      <Settings {settings} devices={mixer?.devices ?? []} />
+      <Settings {settings} devices={mixer?.devices ?? []} programs={mixer?.programs ?? []} />
     {/if}
   </div>
 </div>

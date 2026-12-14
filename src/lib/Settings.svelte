@@ -9,12 +9,14 @@
     setHotkey,
     setThemeColor,
     type Device,
+    type Program,
     type Settings,
     type ThemeColor,
   } from './api'
   import DeviceSelect from './DeviceSelect.svelte'
+  import DuckingSettings from './DuckingSettings.svelte'
 
-  let { settings, devices }: { settings: Settings; devices: Device[] } = $props()
+  let { settings, devices, programs }: { settings: Settings; devices: Device[]; programs: Program[] } = $props()
 
   const COLORS: [ThemeColor, string][] = [
     ['background', 'Background'],
@@ -103,6 +105,8 @@
     </label>
   </section>
 
+  <DuckingSettings ducking={settings.ducking} names={settings.role_names} {programs} />
+
   <section>
     <h2>Theme</h2>
     <div class="themes" role="radiogroup" aria-label="Theme">
@@ -189,35 +193,35 @@
     }
   }
 
-  section + section {
+  aside :global(section + section) {
     margin-top: 28px;
   }
 
-  h2 {
+  aside :global(h2) {
     margin: 0 0 12px;
     font-size: 16px;
     font-weight: 600;
   }
 
-  label,
+  aside :global(label),
   .label {
     display: block;
     margin-bottom: 5px;
     font-size: 13px;
   }
 
-  p {
+  aside :global(p) {
     margin: 6px 0 0;
     font-size: 12px;
     line-height: 16px;
     color: var(--soft);
   }
 
-  .problem {
+  aside .problem {
     color: var(--hot-text);
   }
 
-  .label {
+  aside .label {
     margin-top: 16px;
   }
 
@@ -232,14 +236,14 @@
     box-shadow: inset 0 0 0 1px var(--cap-accent);
   }
 
-  .check {
+  aside :global(.check) {
     display: flex;
     align-items: center;
     gap: 8px;
     margin: 16px 0 0;
   }
 
-  input[type='checkbox'] {
+  aside :global(input[type='checkbox']) {
     width: 18px;
     height: 18px;
     margin: 0;
@@ -252,7 +256,7 @@
     gap: 6px;
   }
 
-  .theme {
+  aside .theme {
     position: relative;
     margin: 0;
     padding: 6px;
@@ -261,11 +265,11 @@
     border-radius: 4px;
   }
 
-  .theme:hover {
+  aside .theme:hover {
     border-color: var(--cap-edge);
   }
 
-  .theme.chosen {
+  aside .theme.chosen {
     border-color: var(--text);
     box-shadow: inset 0 0 0 1px var(--text);
   }
@@ -303,7 +307,7 @@
     margin: 16px 0 10px;
   }
 
-  .color {
+  aside .color {
     display: flex;
     align-items: center;
     justify-content: space-between;

@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{sleep, JoinHandle};
 use std::time::Duration;
@@ -21,9 +22,15 @@ pub type Res<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// A copy, because Windows remembers volumes per exe and would mix up the
 /// player with the check itself.
 pub fn spawn_player() -> std::io::Result<Child> {
+    spawn_player_as("player")
+}
+
+/// The same with a name of its own. `0` and `1` on its stdin turn the tone off
+/// and on.
+pub fn spawn_player_as(role: &str) -> std::io::Result<Child> {
     let check = std::env::current_exe()?;
     let name = check.file_stem().unwrap_or_default().to_string_lossy();
-    let player = check.with_file_name(format!("{name}-player.exe"));
+    let player = check.with_file_name(format!("{name}-{role}.exe"));
     if std::fs::metadata(&player).and_then(|m| m.modified()).ok() < std::fs::metadata(&check)?.modified().ok()
     {
         std::fs::copy(&check, &player)?;
@@ -31,13 +38,17 @@ pub fn spawn_player() -> std::io::Result<Child> {
     Command::new(player).arg("play").stdin(Stdio::piped()).spawn()
 }
 
+static TONE: AtomicBool = AtomicBool::new(true);
+
 /// Whether this process is the player. If so, it exits as soon as the parent
 /// does, even after a crash: the pipe from the parent closes then.
 pub fn is_player() -> bool {
     let player = std::env::args().nth(1).as_deref() == Some("play");
     if player {
         std::thread::spawn(|| {
-            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            for byte in std::io::stdin().lock().bytes().map_while(Result::ok) {
+                TONE.store(byte == b'1', Relaxed);
+            }
             std::process::exit(0);
         });
     }
@@ -154,6 +165,7 @@ pub fn play_tone(peak: f32) -> Res {
     let mut n = 0u32;
     loop {
         let mut bytes = Vec::new();
+        let peak = if TONE.load(Relaxed) { peak } else { 0.0 };
         for _ in 0..client.get_available_space_in_frames()? {
             let sample = (n as f32 * 19_000.0 * std::f32::consts::TAU / 48_000.0).sin() * peak;
             n = (n + 1) % 48_000;

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use common::{session_of, Recorder, Res, Source};
 use stentor_audio::{set_session_state, Mixer, MixerEvent};
+use stentor_core::Ducking;
 
 const TONE_PEAK: f32 = 0.004;
 const SAFE_OUTPUT: f32 = 0.01;
@@ -56,14 +57,15 @@ fn main() -> Res {
     let id = session.exe.to_string_lossy().into_owned();
 
     let boosting = Arc::new(Mutex::new(false));
-    let mut mixer = Mixer::start(&folder.path().join("recovery.json"), None, BTreeMap::new(), {
-        let boosting = boosting.clone();
-        move |event| {
-            if let MixerEvent::Boosting(on) = event {
-                *boosting.lock().unwrap() = on;
+    let mut mixer =
+        Mixer::start(&folder.path().join("recovery.json"), None, BTreeMap::new(), Ducking::default(), {
+            let boosting = boosting.clone();
+            move |event| {
+                if let MixerEvent::NeedsGuard(on) = event {
+                    *boosting.lock().unwrap() = on;
+                }
             }
-        }
-    })?;
+        })?;
     mixer.set_watched(true);
     let recorder = Recorder::start(Source::Own)?;
     sleep(Duration::from_millis(800));

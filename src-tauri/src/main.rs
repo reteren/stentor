@@ -50,6 +50,7 @@ fn main() {
             commands::set_autostart,
             commands::record_hotkey,
             commands::set_hotkey,
+            commands::set_ducking,
             commands::choose_theme,
             commands::set_theme_color,
             commands::rename_theme,
@@ -62,9 +63,15 @@ fn main() {
             app.manage(state);
 
             let handle = app.handle().clone();
-            let mixer = Mixer::start(&recovery_file, settings.device, settings.boosts, move |event| {
-                handle.state::<AppState>().on_mixer_event(&handle, event);
-            })?;
+            let mixer = Mixer::start(
+                &recovery_file,
+                settings.device,
+                settings.boosts,
+                settings.ducking,
+                move |event| {
+                    handle.state::<AppState>().on_mixer_event(&handle, event);
+                },
+            )?;
             app.state::<AppState>().set_mixer(mixer);
 
             hotkey::start(app.handle());
