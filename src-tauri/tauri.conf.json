@@ -10,7 +10,19 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "Stentor", "width": 900, "height": 520, "center": true }],
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "visible": false,
+        "title": "Stentor",
+        "width": 900,
+        "height": 520,
+        "minWidth": 360,
+        "minHeight": 380,
+        "center": true
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
     }

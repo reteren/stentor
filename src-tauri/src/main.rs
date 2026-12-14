@@ -55,8 +55,10 @@ fn main() {
                 }
             });
             if registered.is_err() {
-                app.state::<AppState>()
-                    .set_notice(format!("{} is used by another program, so it cannot open Stentor", settings.hotkey));
+                app.state::<AppState>().set_notice(format!(
+                    "{} is used by another program, so it cannot open Stentor",
+                    settings.hotkey
+                ));
             }
 
             tray::create(app.handle())?;

@@ -24,7 +24,9 @@ pub fn show(app: &AppHandle) {
     // Building a window inside an event handler can block the event loop.
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Some(config) = app.config().app.windows.iter().find(|w| w.label == LABEL).cloned() else { return };
+        let Some(config) = app.config().app.windows.iter().find(|w| w.label == LABEL).cloned() else {
+            return;
+        };
         let built = WebviewWindowBuilder::from_config(&app, &config).and_then(|builder| {
             builder
                 // Shown only when there is something to see: no white flash.
