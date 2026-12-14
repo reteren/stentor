@@ -1,0 +1,17 @@
+node_modules
+dist
+target
+.env
+.env.*
+!.env.example
+vite.config.ts.timestamp-*
+src-tauri/gen/schemas
+.claude/
+.vscode/*
+.idea/
+desktop.ini
+# Signing keys never enter the repository
+*.key
+*.pfx
+# Finished installers
+/release/

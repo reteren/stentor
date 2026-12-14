@@ -1,0 +1,13 @@
+[package]
+name = "stentor-audio"
+description = "Windows audio engine: sessions, per-app capture, boosted playback"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+stentor-core.workspace = true
+wasapi.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com"] }

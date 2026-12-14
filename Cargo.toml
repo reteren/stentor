@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/stentor-core", "crates/stentor-audio", "src-tauri"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.90"
+authors = ["reteren"]
+publish = false
+
+[workspace.dependencies]
+stentor-core = { path = "crates/stentor-core" }
+stentor-audio = { path = "crates/stentor-audio" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+wasapi = "0.28.0"
+windows = "0.62.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
