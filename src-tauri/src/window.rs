@@ -2,7 +2,8 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::time::Duration;
 
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Theme, WebviewWindow, WebviewWindowBuilder};
+use windows_registry::CURRENT_USER;
 
 use crate::app_state::AppState;
 
@@ -27,8 +28,13 @@ pub fn show(app: &AppHandle) {
         let Some(config) = app.config().app.windows.iter().find(|w| w.label == LABEL).cloned() else {
             return;
         };
+        let state = app.state::<AppState>();
+        // The page is painted in its colors from the first moment.
+        let Ok(settings) = serde_json::to_string(&state.settings_view()) else { return };
         let built = WebviewWindowBuilder::from_config(&app, &config).and_then(|builder| {
             builder
+                .theme(title_bar(&app))
+                .initialization_script(format!("window.startSettings = {settings}"))
                 // Shown only when there is something to see: no white flash.
                 .on_page_load(|window, payload| {
                     if payload.event() == PageLoadEvent::Finished {
@@ -38,14 +44,22 @@ pub fn show(app: &AppHandle) {
                 .build()
         });
         if let Err(e) = built {
-            app.state::<AppState>().set_notice(format!("The window could not be opened: {e}"));
+            state.set_notice(&app, format!("The window could not be opened: {e}"));
         }
     });
 }
 
 pub fn hide(app: &AppHandle) {
     let change = CHANGES.fetch_add(1, SeqCst) + 1;
-    app.state::<AppState>().with_mixer(|m| m.set_watched(false));
+    let state = app.state::<AppState>();
+    // The next time the mixer opens on the faders of the default device.
+    let device = state.settings().device;
+    state.with_mixer(|m| {
+        m.select_device(device);
+        m.set_watched(false);
+    });
+    state.set_settings_open(app, false);
+    state.send_settings(app);
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
     }
@@ -69,6 +83,34 @@ pub fn toggle(app: &AppHandle) {
         hide(app);
     } else {
         show(app);
+    }
+}
+
+/// Repaints everything in the theme in use.
+pub fn theme_changed(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.set_theme(title_bar(app));
+    }
+    app.state::<AppState>().send_settings(app);
+}
+
+/// Whether Windows shows programs in dark mode.
+pub fn windows_is_dark() -> bool {
+    CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_u32("AppsUseLightTheme"))
+        .is_ok_and(|light| light == 0)
+}
+
+/// `None` follows Windows.
+fn title_bar(app: &AppHandle) -> Option<Theme> {
+    let themes = app.state::<AppState>().settings().themes;
+    if themes.follows_windows() {
+        None
+    } else if themes.current(false).colors.palette().dark {
+        Some(Theme::Dark)
+    } else {
+        Some(Theme::Light)
     }
 }
 

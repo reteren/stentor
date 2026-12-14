@@ -1,12 +1,19 @@
 use std::path::Path;
 
+use stentor_core::{Color, KeyPress, ThemeColor};
 use tauri::{ipc::Response, AppHandle, State};
 
-use crate::app_state::{AppState, View};
+use crate::app_state::{AppState, SettingsView, View};
+use crate::{hotkey, window};
 
 #[tauri::command]
 pub fn get_view(state: State<AppState>) -> View {
     state.view()
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<AppState>) -> SettingsView {
+    state.settings_view()
 }
 
 #[tauri::command]
@@ -19,15 +26,81 @@ pub fn set_muted(state: State<AppState>, program: &str, muted: bool) {
     state.with_mixer(|m| m.set_muted(program, muted));
 }
 
-/// `None` follows the Windows default.
+/// Until the mixer is closed. `None` follows the Windows default.
 #[tauri::command]
-pub fn select_device(app: AppHandle, state: State<AppState>, device: Option<String>) {
+pub fn select_device(state: State<AppState>, device: Option<String>) {
+    state.with_mixer(|m| m.select_device(device));
+}
+
+/// The device the mixer opens on. `None` follows the Windows default.
+#[tauri::command]
+pub fn set_default_device(app: AppHandle, state: State<AppState>, device: Option<String>) {
     state.with_mixer(|m| m.select_device(device.clone()));
     state.change_settings(&app, |s| s.device = device);
+    state.send_settings(&app);
 }
 
 /// Raw RGBA of a square icon, or nothing when the program has none.
 #[tauri::command(async)]
 pub fn program_icon(program: &str) -> Response {
     Response::new(stentor_audio::program_icon(Path::new(program)).unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn open_settings(app: AppHandle, state: State<AppState>, open: bool) {
+    state.set_settings_open(&app, open);
+    state.send_settings(&app);
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, state: State<AppState>, on: bool) {
+    if let Err(e) = state.set_autostart(on) {
+        state.set_notice(&app, format!("Windows refused to change the autostart: {e}"));
+    }
+    state.send_settings(&app);
+}
+
+/// Starts or cancels the recording of a new hotkey.
+#[tauri::command]
+pub fn record_hotkey(app: AppHandle, state: State<AppState>, on: bool) {
+    state.set_recording(on);
+    if hotkey::works(&app) {
+        state.set_hotkey_problem(None);
+    }
+    state.send_settings(&app);
+}
+
+#[tauri::command]
+pub fn set_hotkey(app: AppHandle, press: KeyPress) {
+    hotkey::record(&app, &press);
+}
+
+#[tauri::command]
+pub fn choose_theme(app: AppHandle, state: State<AppState>, id: &str) {
+    state.change_settings(&app, |s| s.themes.choose(id));
+    window::theme_changed(&app);
+}
+
+/// `last` is false while the user still drags through the colors.
+#[tauri::command]
+pub fn set_theme_color(app: AppHandle, state: State<AppState>, which: ThemeColor, color: Color, last: bool) {
+    let change = |s: &mut stentor_core::Settings| s.themes.set_color(which, color, window::windows_is_dark());
+    if last {
+        state.change_settings(&app, change);
+    } else {
+        state.preview_settings(change);
+    }
+    window::theme_changed(&app);
+}
+
+#[tauri::command]
+pub fn rename_theme(app: AppHandle, state: State<AppState>, name: &str) {
+    state.change_settings(&app, |s| s.themes.rename(name));
+    state.send_settings(&app);
+}
+
+#[tauri::command]
+pub fn delete_theme(app: AppHandle, state: State<AppState>) {
+    state.change_settings(&app, |s| s.themes.delete());
+    window::theme_changed(&app);
 }

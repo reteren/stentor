@@ -2,7 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_state;
+mod autostart;
 mod commands;
+mod hotkey;
 mod tray;
 mod window;
 
@@ -10,7 +12,6 @@ use std::path::Path;
 
 use stentor_audio::{restore_after_exit, Mixer};
 use tauri::{Manager, RunEvent, WindowEvent};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use app_state::AppState;
 
@@ -26,9 +27,16 @@ fn main() {
         }
     }
 
+    let by_windows = |args: &[String]| args.iter().any(|arg| arg == autostart::FLAG);
+    let quiet = by_windows(&args);
+
     tauri::Builder::default()
         // First, so that a second start does nothing but show the mixer.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| window::show(app)))
+        .plugin(tauri_plugin_single_instance::init(move |app, args, _| {
+            if !by_windows(&args) {
+                window::show(app);
+            }
+        }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::get_view,
@@ -36,8 +44,18 @@ fn main() {
             commands::set_muted,
             commands::select_device,
             commands::program_icon,
+            commands::get_settings,
+            commands::open_settings,
+            commands::set_default_device,
+            commands::set_autostart,
+            commands::record_hotkey,
+            commands::set_hotkey,
+            commands::choose_theme,
+            commands::set_theme_color,
+            commands::rename_theme,
+            commands::delete_theme,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let state = AppState::load(app.handle())?;
             let settings = state.settings();
             let recovery_file = state.recovery_file().to_owned();
@@ -49,27 +67,25 @@ fn main() {
             })?;
             app.state::<AppState>().set_mixer(mixer);
 
-            let registered = app.global_shortcut().on_shortcut(settings.hotkey.as_str(), |app, _, event| {
-                if event.state() == ShortcutState::Pressed {
-                    window::toggle(app);
-                }
-            });
-            if registered.is_err() {
-                app.state::<AppState>().set_notice(format!(
-                    "{} is used by another program, so it cannot open Stentor",
-                    settings.hotkey
-                ));
-            }
-
+            hotkey::start(app.handle());
+            app.state::<AppState>().prepare_autostart(app.handle());
             tray::create(app.handle())?;
-            window::show(app.handle());
+            if !quiet {
+                window::show(app.handle());
+            }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 window::hide(window.app_handle());
             }
+            // The Windows theme follows the mode of Windows.
+            WindowEvent::ThemeChanged(_) => {
+                let app = window.app_handle();
+                app.state::<AppState>().send_settings(app);
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("failed to start Stentor")

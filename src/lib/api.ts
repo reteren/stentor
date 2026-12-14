@@ -25,8 +25,34 @@ export interface View {
     device: string | null
     programs: Program[]
   }
-  hotkey: string
   notice: string | null
+}
+
+export type ThemeColor = 'background' | 'panel' | 'text' | 'accent' | 'boost'
+export type ThemeColors = Record<ThemeColor, string>
+
+export interface Settings {
+  open: boolean
+  /** null follows the Windows default */
+  device: string | null
+  autostart: boolean
+  hotkey: string
+  recording: boolean
+  hotkey_problem: string | null
+  themes: { id: string; name: string; colors: ThemeColors }[]
+  theme: string
+  own_theme: boolean
+  colors: ThemeColors
+  /** Every color of the window by its CSS name, with `_` for `-`. */
+  palette: { dark: boolean } & Record<string, string | boolean>
+}
+
+export interface KeyPress {
+  ctrl: boolean
+  alt: boolean
+  shift: boolean
+  win: boolean
+  code: string
 }
 
 export async function watchView(show: (view: View) => void): Promise<void> {
@@ -34,6 +60,22 @@ export async function watchView(show: (view: View) => void): Promise<void> {
   await listen<View>('view', (event) => show(event.payload))
   show(await invoke<View>('get_view'))
 }
+
+export async function watchSettings(show: (settings: Settings) => void): Promise<void> {
+  await listen<Settings>('settings', (event) => show(event.payload))
+  show(await invoke<Settings>('get_settings'))
+}
+
+export const openSettings = (open: boolean) => invoke('open_settings', { open })
+export const setDefaultDevice = (device: string | null) => invoke('set_default_device', { device })
+export const setAutostart = (on: boolean) => invoke('set_autostart', { on })
+export const recordHotkey = (on: boolean) => invoke('record_hotkey', { on })
+export const setHotkey = (press: KeyPress) => invoke('set_hotkey', { press })
+export const chooseTheme = (id: string) => invoke('choose_theme', { id })
+export const setThemeColor = (which: ThemeColor, color: string, last: boolean) =>
+  invoke('set_theme_color', { which, color, last })
+export const renameTheme = (name: string) => invoke('rename_theme', { name })
+export const deleteTheme = () => invoke('delete_theme')
 
 export const setVolume = (program: string, volume: number) => invoke('set_volume', { program, volume })
 export const setMuted = (program: string, muted: boolean) => invoke('set_muted', { program, muted })

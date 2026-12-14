@@ -1,22 +1,45 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 use stentor_audio::{Mixer, MixerEvent, MixerState};
-use stentor_core::{load_json, save_json, Settings};
+use stentor_core::{load_json, save_json, Palette, Settings, Theme, ThemeColors};
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::autostart::Autostart;
+use crate::{hotkey, window};
 
 /// `stentor.exe --guard <pid> <recovery file>` gives the volumes back when the
 /// mixer dies (D-006).
 pub const GUARD_FLAG: &str = "--guard";
 
-/// Everything the window shows.
+/// What the mixer shows.
 #[derive(Clone, Serialize)]
 pub struct View {
     mixer: MixerState,
-    hotkey: String,
     notice: Option<String>,
+}
+
+/// What the settings show. Apart from [`View`], which is sent for every move
+/// of a fader.
+#[derive(Clone, Serialize)]
+pub struct SettingsView {
+    open: bool,
+    /// The device the mixer opens on; `None` follows the Windows default.
+    device: Option<String>,
+    autostart: bool,
+    hotkey: String,
+    recording: bool,
+    hotkey_problem: Option<String>,
+    themes: Vec<Theme>,
+    /// Id of the theme in use.
+    theme: String,
+    /// Whether it can be renamed and deleted.
+    own_theme: bool,
+    colors: ThemeColors,
+    palette: Palette,
 }
 
 pub struct AppState {
@@ -27,6 +50,11 @@ pub struct AppState {
     shown: Mutex<MixerState>,
     notice: Mutex<Option<String>>,
     guard: Mutex<Option<Child>>,
+    /// Names the entry in the autostart.
+    program_name: String,
+    settings_open: AtomicBool,
+    recording: AtomicBool,
+    hotkey_problem: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -41,6 +69,10 @@ impl AppState {
             shown: Mutex::default(),
             notice: Mutex::default(),
             guard: Mutex::default(),
+            program_name: app.package_info().name.clone(),
+            settings_open: AtomicBool::default(),
+            recording: AtomicBool::default(),
+            hotkey_problem: Mutex::default(),
         })
     }
 
@@ -59,9 +91,13 @@ impl AppState {
             save_json(&self.settings_file, &*settings)
         };
         if let Err(e) = saved {
-            self.set_notice(format!("Settings could not be saved: {e}"));
-            self.send_view(app);
+            self.set_notice(app, format!("Settings could not be saved: {e}"));
         }
+    }
+
+    /// A change that goes on. The last one comes through `change_settings`.
+    pub fn preview_settings(&self, change: impl FnOnce(&mut Settings)) {
+        change(&mut lock(&self.settings));
     }
 
     pub fn set_mixer(&self, mixer: Mixer) {
@@ -74,21 +110,89 @@ impl AppState {
         }
     }
 
-    pub fn set_notice(&self, notice: String) {
+    pub fn set_notice(&self, app: &AppHandle, notice: String) {
         *lock(&self.notice) = Some(notice);
+        self.send_view(app);
     }
 
     pub fn view(&self) -> View {
-        View {
-            mixer: lock(&self.shown).clone(),
-            hotkey: lock(&self.settings).hotkey.clone(),
-            notice: lock(&self.notice).clone(),
-        }
+        View { mixer: lock(&self.shown).clone(), notice: lock(&self.notice).clone() }
     }
 
     fn send_view(&self, app: &AppHandle) {
         // Without a window nobody listens, which is fine.
         let _ = app.emit("view", self.view());
+    }
+
+    pub fn settings_view(&self) -> SettingsView {
+        let settings = self.settings();
+        let dark = window::windows_is_dark();
+        let theme = settings.themes.current(dark);
+        SettingsView {
+            open: self.settings_open.load(SeqCst),
+            device: settings.device,
+            autostart: Autostart::open(&self.program_name).is_ok_and(|a| a.is_on()),
+            hotkey: hotkey::label(&settings.hotkey),
+            recording: self.recording(),
+            hotkey_problem: lock(&self.hotkey_problem).clone(),
+            themes: settings.themes.all(dark),
+            own_theme: settings.themes.is_own(),
+            palette: theme.colors.palette(),
+            colors: theme.colors,
+            theme: theme.id,
+        }
+    }
+
+    pub fn send_settings(&self, app: &AppHandle) {
+        let _ = app.emit("settings", self.settings_view());
+    }
+
+    pub fn set_settings_open(&self, app: &AppHandle, open: bool) {
+        self.settings_open.store(open, SeqCst);
+        if !open {
+            self.set_recording(false);
+            // A refused combination is no news while the old one works.
+            if hotkey::works(app) {
+                self.set_hotkey_problem(None);
+            }
+        }
+    }
+
+    pub fn recording(&self) -> bool {
+        self.recording.load(SeqCst)
+    }
+
+    pub fn set_recording(&self, recording: bool) {
+        self.recording.store(recording, SeqCst);
+    }
+
+    pub fn set_hotkey_problem(&self, problem: Option<String>) {
+        *lock(&self.hotkey_problem) = problem;
+    }
+
+    pub fn set_autostart(&self, on: bool) -> Result<(), Box<dyn std::error::Error>> {
+        let autostart = Autostart::open(&self.program_name)?;
+        if on {
+            autostart.turn_on(&std::env::current_exe()?)?;
+        } else {
+            autostart.turn_off()?;
+        }
+        Ok(())
+    }
+
+    /// On at the very first start (R10), later whatever the user chose. A
+    /// build under development must not get into the autostart by itself.
+    pub fn prepare_autostart(&self, app: &AppHandle) {
+        if cfg!(debug_assertions) {
+            return;
+        }
+        if self.settings().autostart_decided {
+            if let (Ok(autostart), Ok(exe)) = (Autostart::open(&self.program_name), std::env::current_exe()) {
+                let _ = autostart.update_path(&exe);
+            }
+        } else if self.set_autostart(true).is_ok() {
+            self.change_settings(app, |s| s.autostart_decided = true);
+        }
     }
 
     /// Runs on the engine thread.

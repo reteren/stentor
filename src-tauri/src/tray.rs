@@ -1,7 +1,8 @@
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
+use crate::app_state::AppState;
 use crate::window;
 
 /// Left click opens the mixer, right click shows the menu.
@@ -10,6 +11,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         app,
         &[
             &MenuItem::with_id(app, "open", "Open", true, None::<&str>)?,
+            &MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],
     )?;
@@ -19,6 +21,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => window::show(app),
+            "settings" => {
+                let state = app.state::<AppState>();
+                state.set_settings_open(app, true);
+                state.send_settings(app);
+                window::show(app);
+            }
             "quit" => app.exit(0),
             _ => {}
         })

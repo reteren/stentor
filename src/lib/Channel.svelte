@@ -209,7 +209,7 @@
   }
 
   .scale .hot {
-    color: var(--hot);
+    color: var(--hot-text);
   }
 
   .throw {
@@ -227,8 +227,7 @@
     cursor: grabbing;
   }
 
-  .throw:focus-visible,
-  button:focus-visible {
+  .throw:focus-visible {
     outline: 2px solid var(--text);
     outline-offset: -1px;
   }
@@ -281,11 +280,11 @@
     right: 4px;
     top: 11px;
     height: 2px;
-    background: var(--accent);
+    background: var(--cap-accent);
   }
 
   .boosted .cap::after {
-    background: var(--hot);
+    background: var(--cap-hot);
   }
 
   .throw:hover .cap {
@@ -312,7 +311,7 @@
   }
 
   .boosted output {
-    color: var(--hot);
+    color: var(--hot-text);
   }
 
   .muted output {
@@ -322,23 +321,12 @@
 
   button {
     width: 100%;
-    height: 30px;
-    font: inherit;
-    font-size: 12px;
-    color: var(--text);
-    background: var(--cap);
-    border: 1px solid var(--cap-edge);
-    border-radius: 4px;
-  }
-
-  button:hover {
-    border-color: var(--text);
   }
 
   button[aria-pressed='true'] {
     background: var(--text);
     border-color: var(--text);
-    color: var(--ground);
+    color: var(--panel);
     font-weight: 600;
   }
 </style>
