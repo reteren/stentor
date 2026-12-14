@@ -95,7 +95,12 @@ Release-сборка с пустым окном, личная рабочая п�
 - **есть программа Stentor для локальной ИИ-озвучки:** <https://www.saashub.com/stentor>. Область соседняя;
 - **есть товарные знаки STENTOR**, в том числе на громкоговорящие устройства: <https://trademarks.justia.com/owners/summit-engineering-n-v-3023927>.
 
-GitHub, домены и winget не проверены. Всё это решить до публичного релиза.
+Дополнительно 14.12.2026:
+- `[OBSERVED]` winget: пакетов с именем Stentor нет.
+- `[OBSERVED]` GitHub: репозиторий `stentorium/stentor` (SDK для голосовых ассистентов, 7 звёзд) и несколько мелких, микшеров нет.
+- `[OBSERVED]` Домены (по записям NS): `stentor.com`, `stentor.app`, `getstentor.com` заняты; `stentor.dev`, `stentormixer.com` без NS, вероятно свободны.
+
+Главный риск остаётся в товарных знаках. Решает автор до публичного релиза.
 
 ## Переход через 100 %
 
