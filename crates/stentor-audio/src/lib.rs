@@ -1,3 +1,13 @@
 //! Windows audio engine: sessions, per-app capture, boosted playback.
 //!
 //! Must not depend on Tauri. See `docs/ARCHITECTURE.md`.
+//! Every function that talks to Windows audio needs COM on its thread: call
+//! `wasapi::initialize_mta` first.
+
+mod error;
+mod process_tree;
+mod sessions;
+
+pub use error::AudioError;
+pub use process_tree::{capture_roots, in_tree, parent_map};
+pub use sessions::{list_sessions, set_session_state, SessionInfo, EVENT_CONTEXT};

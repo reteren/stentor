@@ -9,5 +9,17 @@ publish.workspace = true
 
 [dependencies]
 stentor-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 wasapi.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com"] }
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
