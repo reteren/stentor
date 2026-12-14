@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Themes;
+
 /// User settings, kept in `settings.json`. Unknown and missing fields are fine,
 /// so old and new versions can read each other's file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -9,15 +11,25 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// Opens and hides the mixer.
     pub hotkey: String,
-    /// Output device the mixer shows; `None` follows the Windows default.
+    /// Output device the mixer opens on; `None` follows the Windows default.
     pub device: Option<String>,
     /// Volumes above 100 % by program. Windows itself remembers the lower ones.
     pub boosts: BTreeMap<String, f32>,
+    pub themes: Themes,
+    /// Starting with Windows was turned on once. From then on Windows keeps the
+    /// answer and the user decides.
+    pub autostart_decided: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { hotkey: "Ctrl+J".into(), device: None, boosts: BTreeMap::new() }
+        Self {
+            hotkey: "Ctrl+J".into(),
+            device: None,
+            boosts: BTreeMap::new(),
+            themes: Themes::default(),
+            autostart_decided: false,
+        }
     }
 }
 
