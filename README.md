@@ -2,7 +2,7 @@
 
 Per-app volume mixer for Windows: 0–200 % for every program, opened with a hotkey, living in the tray.
 
-Status: the mixer, boost, settings and themes work; automatic ducking and the installer are next. See [ROADMAP.md](ROADMAP.md).
+Status: the mixer, boost, automatic ducking, settings and themes work; the installer is next. See [ROADMAP.md](ROADMAP.md).
 
 ## Develop
 
