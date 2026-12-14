@@ -1,6 +1,6 @@
 <script lang="ts">
   import { programIcon, setMuted, setVolume, type Program } from './api'
-  import { drag, MAX, step } from './fader'
+  import { drag, MAX, step, Wheel } from './fader'
 
   let { program }: { program: Program } = $props()
 
@@ -13,6 +13,7 @@
   let grab = { y: 0, volume: 0 }
   let release: ReturnType<typeof setTimeout> | undefined
   let frame = 0
+  const spin = new Wheel()
 
   const volume = $derived(held ?? program.volume)
   const percent = $derived(Math.round(volume * 100))
@@ -58,7 +59,8 @@
   function wheel(event: WheelEvent) {
     if (event.shiftKey || event.deltaY === 0) return
     event.preventDefault()
-    move(step(volume, event.deltaY < 0 ? 0.02 : -0.02))
+    const next = spin.turn(volume, event.deltaY, event.timeStamp)
+    if (next !== volume) move(next)
   }
 
   function key(event: KeyboardEvent) {

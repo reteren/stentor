@@ -1,16 +1,20 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use stentor_core::{DelayWatch, GainRamp, LeakGuard, Limiter, PlayQueue, BOOST_SESSION_VOLUME};
+use stentor_core::{
+    DelayWatch, GainRamp, LeakGuard, Limiter, Phase, PlayQueue, VolumeSwitch, BOOST_SESSION_VOLUME,
+};
 use wasapi::{
     AudioCaptureClient, AudioClient, AudioRenderClient, DeviceEnumerator, Direction, Handle, SampleType,
     StreamMode, WaveFormat,
 };
 use windows::core::{w, GUID};
 use windows::Win32::Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{
     AvSetMmThreadCharacteristicsW, OpenProcess, WaitForMultipleObjects, WaitForSingleObject,
     PROCESS_SYNCHRONIZE,
@@ -32,6 +36,9 @@ const PERIOD: usize = RATE as usize / 100;
 const QUEUE_MAX: usize = PERIOD * 4;
 /// Frames to keep in the device buffer.
 const DEVICE_TARGET: usize = PERIOD * 2;
+/// Kept in reserve from the start. Without it the first packets always ran
+/// dry once, right at the switch, and left 20 ms of silence (`RESEARCH.md`).
+const START_RESERVE: usize = PERIOD;
 /// Largest packet that can be captured at once.
 const MAX_PACKET: usize = RATE as usize;
 
@@ -65,6 +72,89 @@ struct Shared {
     underruns: AtomicU64,
     leaks: AtomicU64,
     queued: AtomicU32,
+    /// The copy plays sound captured from here on, in capture timestamp
+    /// units; 0 before the attenuation.
+    keep_from: AtomicU64,
+    /// When the original was attenuated, in capture timestamp units; 0 before.
+    attenuated_at: AtomicU64,
+    /// When the copy may start to sound, in capture timestamp units; 0 before.
+    start_at: AtomicU64,
+}
+
+/// Capture timestamps count 100 ns.
+const TICKS_PER_MS: u64 = 10_000;
+/// Capture timestamps run ahead of the volume: the change shows in sound
+/// stamped 40 to 50 ms after it was made (`RESEARCH.md`).
+const CHANGES_AFTER: u64 = 20 * TICKS_PER_MS;
+const CHANGED_AFTER: u64 = 70 * TICKS_PER_MS;
+
+/// The copy starts this long after the switch begins: time to collect and
+/// write its first sound.
+const START_LEAD: u64 = 40 * TICKS_PER_MS;
+/// Written sound is heard a little later, so the original goes after that.
+const ATTENUATE_AFTER: u64 = START_LEAD + 10 * TICKS_PER_MS;
+
+/// Everything between a captured packet and the queue.
+struct Chain {
+    guard: LeakGuard,
+    ramp: GainRamp,
+    limiter: Limiter,
+    delay: DelayWatch,
+    switch: VolumeSwitch,
+    dry_since: Option<Instant>,
+}
+
+impl Chain {
+    fn feed(
+        &mut self,
+        queue: &mut PlayQueue,
+        block: &mut [f32],
+        timestamp: u64,
+        padding: usize,
+        shared: &Shared,
+    ) {
+        // Sound at the old volume fills the gap the copy would leave.
+        let attenuated_at = shared.attenuated_at.load(Relaxed);
+        let phase = if attenuated_at == 0 || timestamp < attenuated_at + CHANGES_AFTER {
+            Phase::Old
+        } else if timestamp < attenuated_at + CHANGED_AFTER {
+            Phase::Changing
+        } else {
+            Phase::New
+        };
+        self.switch.process(block, phase);
+        if self.guard.process(block) {
+            shared.leaks.fetch_add(1, Relaxed);
+        }
+        self.ramp.process(block, f32::from_bits(shared.gain_bits.load(Relaxed)));
+        self.limiter.process(block);
+        let surplus = self.delay.observe(queue.frames() + padding);
+        queue.push(block);
+        queue.skip(surplus);
+        // A longer gap means that the program itself paused.
+        if self.dry_since.take().is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
+            shared.underruns.fetch_add(1, Relaxed);
+            // Packets come too close to the device period, or too late:
+            // keep one period in reserve from now on.
+            queue.set_target(PERIOD * 2);
+            self.delay.set_needed(PERIOD);
+        }
+    }
+}
+
+/// Longest wait for the first real sound from a new capture stream. A program
+/// that is silent right now sends none.
+const WARM_UP_MAX: Duration = Duration::from_millis(150);
+
+/// Now, in capture timestamp units.
+fn capture_clock() -> u64 {
+    let (mut count, mut frequency) = (0i64, 0i64);
+    // SAFETY: plain calls that cannot fail on Windows XP and later.
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut count);
+        let _ = QueryPerformanceFrequency(&mut frequency);
+    }
+    (count as u128 * 10_000_000 / frequency.max(1) as u128) as u64
 }
 
 /// Plays a louder copy of one program and keeps the original almost silent.
@@ -114,9 +204,13 @@ impl BoostStream {
             underruns: AtomicU64::new(0),
             leaks: AtomicU64::new(0),
             queued: AtomicU32::new(0),
+            keep_from: AtomicU64::new(0),
+            attenuated_at: AtomicU64::new(0),
+            start_at: AtomicU64::new(0),
         });
         let (ready_tx, ready_rx) = mpsc::channel();
         let (go_tx, go_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
         let thread = std::thread::Builder::new().name("stentor-boost".into()).spawn({
             let shared = shared.clone();
             let device_id = device_id.to_owned();
@@ -125,7 +219,7 @@ impl BoostStream {
                 let streams = Streams::open(&device_id, root_pid)?;
                 // No receiver or no sender means that `start` gave up.
                 if ready_tx.send(()).is_ok() && go_rx.recv().is_ok() {
-                    streams.run(&shared)?;
+                    streams.run(&shared, &started_tx)?;
                 }
                 Ok(())
             }
@@ -139,19 +233,37 @@ impl BoostStream {
             shared,
             thread: Some(thread),
         };
-        // Nothing is attenuated until both streams are open.
-        if ready_rx.recv().is_err() {
+        // Nothing is attenuated until both streams run. The copy then starts
+        // with the sound from just before the attenuation, so that the switch
+        // leaves no silence.
+        if ready_rx.recv().is_err() || go_tx.send(()).is_err() || started_rx.recv().is_err() {
             stream.join()?;
             return Err(AudioError::ThreadPanicked);
         }
+        // The slow part first: the file and the guards.
+        let mut controls = Vec::new();
         for session in &found {
-            if let Err(e) = stream.attenuate(session, recovery) {
-                drop(go_tx);
+            match stream.prepare(session, recovery) {
+                Ok(control) => controls.extend(control),
+                Err(e) => {
+                    stream.stop(recovery)?;
+                    return Err(e);
+                }
+            }
+        }
+        // The copy is told when to start, and the original is attenuated just
+        // in time for it: written sound takes a while to be heard.
+        let now = capture_clock();
+        stream.shared.keep_from.store(now, Relaxed);
+        stream.shared.start_at.store(now + START_LEAD, Relaxed);
+        std::thread::sleep(Duration::from_micros(ATTENUATE_AFTER / 10));
+        for control in &controls {
+            if let Err(e) = control.set_volume(BOOST_SESSION_VOLUME) {
                 stream.stop(recovery)?;
                 return Err(e);
             }
         }
-        let _ = go_tx.send(());
+        stream.shared.attenuated_at.store(capture_clock(), Relaxed);
         Ok(stream)
     }
 
@@ -223,6 +335,19 @@ impl BoostStream {
     }
 
     fn attenuate(&mut self, session: &SessionInfo, recovery: &mut Recovery) -> Result<(), AudioError> {
+        match self.prepare(session, recovery)? {
+            Some(control) => control.set_volume(BOOST_SESSION_VOLUME),
+            None => Ok(()),
+        }
+    }
+
+    /// Records the volume to give back and starts the close guard. `None` if
+    /// the session closed in the meantime.
+    fn prepare(
+        &mut self,
+        session: &SessionInfo,
+        recovery: &mut Recovery,
+    ) -> Result<Option<SessionVolume>, AudioError> {
         let volume = self.restore.unwrap_or_else(|| original_volume(session, recovery.entries()));
         recovery.remember(RecoveryEntry {
             exe: session.exe.clone(),
@@ -234,9 +359,8 @@ impl BoostStream {
         // Without the guard the recovery entry still gives the volume back later.
         self.close_guards.extend(CloseGuard::start(session, volume));
         match SessionVolume::open(&session.device_id, &session.instance_id) {
-            Ok(control) => control.set_volume(BOOST_SESSION_VOLUME),
-            // It closed in the meantime.
-            Err(AudioError::SessionNotFound(_)) => Ok(()),
+            Ok(control) => Ok(Some(control)),
+            Err(AudioError::SessionNotFound(_)) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -300,25 +424,33 @@ impl Streams {
             render_client,
             bytes: vec![0; MAX_PACKET * FRAME_BYTES],
             samples: vec![0.0; MAX_PACKET * 2],
-            queue: PlayQueue::new(PERIOD, QUEUE_MAX),
+            queue: PlayQueue::new(START_RESERVE + PERIOD, QUEUE_MAX),
         })
     }
 
-    fn run(mut self, shared: &Shared) -> Result<(), AudioError> {
+    fn run(mut self, shared: &Shared, started: &Sender<()>) -> Result<(), AudioError> {
         let mut task = 0;
         // SAFETY: plain call; the priority ends with the thread. Without it audio still works.
         let _ = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) };
-        let mut guard = LeakGuard::new(RATE, BOOST_SESSION_VOLUME);
-        let mut ramp = GainRamp::new(RATE);
-        let mut limiter = Limiter::new(RATE, CEILING);
-        let mut delay = DelayWatch::new(0, 100);
-        let mut dry_since: Option<Instant> = None;
+        let mut chain = Chain {
+            guard: LeakGuard::new(RATE, BOOST_SESSION_VOLUME),
+            ramp: GainRamp::new(RATE),
+            limiter: Limiter::new(RATE, CEILING),
+            delay: DelayWatch::new(START_RESERVE, 100),
+            switch: VolumeSwitch::new(BOOST_SESSION_VOLUME),
+            dry_since: None,
+        };
         // Sound handed to the device at the last wake, in frames.
         let mut ahead = 0;
         let events: [HANDLE; 2] = [self.render_event.as_handle(), self.capture_event.as_handle()];
 
         self.capture_client.start_stream()?;
         self.render_client.start_stream()?;
+        // A new capture stream begins with about 30 ms of silence. Attenuating
+        // before real sound arrives would put that silence into the switch.
+        let opened = Instant::now();
+        let mut warming = true;
+        let mut sounding = false;
         while !shared.stop.load(Relaxed) && !self.source_exited() {
             // SAFETY: both events live as long as `self`.
             let woken_by = unsafe { WaitForMultipleObjects(&events, false, 100) };
@@ -328,11 +460,11 @@ impl Streams {
             // The device has just taken one period. Having less than that is a gap.
             if woken_by == WAIT_OBJECT_0 && self.queue.is_playing() && ahead < PERIOD {
                 self.queue.pause();
-                dry_since = Some(Instant::now());
+                chain.dry_since = Some(Instant::now());
             }
 
             while self.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
-                let (frames, _) = self.capture.read_from_device(&mut self.bytes)?;
+                let (frames, info) = self.capture.read_from_device(&mut self.bytes)?;
                 if frames == 0 {
                     break;
                 }
@@ -340,29 +472,46 @@ impl Streams {
                 for (sample, raw) in block.iter_mut().zip(self.bytes.chunks_exact(4)) {
                     *sample = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
                 }
-                if guard.process(block) {
-                    shared.leaks.fetch_add(1, Relaxed);
+                let keep_from = shared.keep_from.load(Relaxed);
+                if keep_from == 0 {
+                    if warming && (opened.elapsed() >= WARM_UP_MAX || block.iter().any(|s| *s != 0.0)) {
+                        warming = false;
+                        let _ = started.send(());
+                    }
+                    continue;
                 }
-                ramp.process(block, f32::from_bits(shared.gain_bits.load(Relaxed)));
-                limiter.process(block);
-                let reserve = self.queue.frames() + self.render_client.get_current_padding()? as usize;
-                let surplus = delay.observe(reserve);
-                self.queue.push(block);
-                self.queue.skip(surplus);
-                // A longer gap means that the program itself paused.
-                if dry_since.take().is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
-                    shared.underruns.fetch_add(1, Relaxed);
-                    // Packets come too close to the device period, or too late:
-                    // keep one period in reserve from now on.
-                    self.queue.set_target(PERIOD * 2);
-                    delay.set_needed(PERIOD);
+                let padding = self.render_client.get_current_padding()? as usize;
+                if info.timestamp >= keep_from {
+                    let block = &mut self.samples[..frames as usize * 2];
+                    chain.feed(&mut self.queue, block, info.timestamp, padding, shared);
                 }
+            }
+
+            // No packets at all from a silent program.
+            if warming && opened.elapsed() >= WARM_UP_MAX {
+                warming = false;
+                let _ = started.send(());
             }
 
             let waiting = self.render_client.get_current_padding()? as usize;
             let free = self.render_client.get_available_space_in_frames()? as usize;
-            let wanted = DEVICE_TARGET.saturating_sub(waiting).min(free);
-            let frames = self.queue.pull(&mut self.samples[..wanted * 2]);
+            let mut wanted = DEVICE_TARGET.saturating_sub(waiting).min(free);
+            // Until the original goes quiet, the copy keeps silent.
+            // Silence written ahead would delay the first sound behind it.
+            let mut silent = 0;
+            if !sounding {
+                let start_at = shared.start_at.load(Relaxed);
+                if start_at == 0 {
+                    wanted = 0;
+                } else {
+                    let mix_at = capture_clock() + waiting as u64 * 10_000_000 / RATE as u64;
+                    let lead = start_at.saturating_sub(mix_at) * RATE as u64 / 10_000_000;
+                    silent = (lead as usize).min(wanted);
+                    sounding = silent < wanted;
+                }
+            }
+            self.samples[..silent * 2].fill(0.0);
+            let frames = silent + self.queue.pull(&mut self.samples[silent * 2..wanted * 2]);
             for (raw, sample) in self.bytes.chunks_exact_mut(4).zip(&self.samples[..frames * 2]) {
                 raw.copy_from_slice(&sample.to_le_bytes());
             }

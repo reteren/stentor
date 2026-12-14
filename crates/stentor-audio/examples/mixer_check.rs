@@ -156,7 +156,7 @@ fn main() -> Res {
     check.report("below 100 % the boost ends", near(now, 0.9), format!("volume {now} after {took:?}"));
 
     check.mixer.set_volume(&id, 1.7);
-    sleep(Duration::from_millis(1200));
+    wait(|| check.seen.lock().unwrap().boosts.get(&id) == Some(&1.7));
     let saved = check.seen.lock().unwrap().boosts.get(&id).copied();
     check.report("boost is remembered", saved == Some(1.7), format!("{saved:?}"));
 

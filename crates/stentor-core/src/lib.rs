@@ -11,6 +11,7 @@ mod leak_guard;
 mod limiter;
 mod play_queue;
 mod settings;
+mod volume_switch;
 
 pub use channel::{Channel, Step};
 pub use gain::{plan_volume, VolumePlan, BOOST_SESSION_VOLUME, MAX_VOLUME};
@@ -20,3 +21,4 @@ pub use leak_guard::LeakGuard;
 pub use limiter::Limiter;
 pub use play_queue::{DelayWatch, PlayQueue};
 pub use settings::Settings;
+pub use volume_switch::{Phase, VolumeSwitch};
