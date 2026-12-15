@@ -131,9 +131,9 @@ fn title_bar(app: &AppHandle) -> Option<Theme> {
     }
 }
 
-/// The iron of the skin, so resizing never shows white or black squares.
+/// See-through: the skin's frame is the window's shape, and resizing shows no squares.
 fn window_color(_app: &AppHandle) -> Color {
-    Color(14, 14, 16, 255)
+    Color(0, 0, 0, 0)
 }
 
 fn present(window: &WebviewWindow) {

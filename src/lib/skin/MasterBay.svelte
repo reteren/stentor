@@ -118,7 +118,8 @@
     /* Down into the divider, which lies over the bay's last hoses. */
     bottom: -56px;
     width: 152px;
-    z-index: 1;
+    /* Its last hoses bend over the divider, so it lies above it. */
+    z-index: 3;
     display: flex;
     flex-direction: column;
     font-family: var(--pixel-font);
@@ -174,6 +175,7 @@
 
   .slot {
     position: relative;
+    z-index: 1;
     width: 24px;
     cursor: grab;
     touch-action: none;

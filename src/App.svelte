@@ -76,6 +76,28 @@
     document.querySelector<HTMLElement>('[aria-controls="settings"]')?.focus()
   }
 
+  /** Dragging the empty parts of the channels scrolls them, like a hand on a long desk. */
+  let pan = $state<{ x: number; left: number; moved: boolean } | null>(null)
+
+  function panStart(event: PointerEvent & { currentTarget: HTMLElement }) {
+    // Faders, knobs and buttons keep their own drag.
+    if (event.button !== 0 || (event.target as HTMLElement).closest('[role="slider"], button, select, canvas')) return
+    pan = { x: event.clientX, left: event.currentTarget.scrollLeft, moved: false }
+  }
+
+  function panMove(event: PointerEvent & { currentTarget: HTMLElement }) {
+    if (!pan) return
+    const by = event.clientX - pan.x
+    if (!pan.moved && Math.abs(by) < 4) return
+    if (!pan.moved) event.currentTarget.setPointerCapture(event.pointerId)
+    pan.moved = true
+    event.currentTarget.scrollLeft = pan.left - by
+  }
+
+  function panEnd() {
+    pan = null
+  }
+
   function sideways(event: WheelEvent & { currentTarget: HTMLElement }) {
     // Over a fader the wheel is taken by the fader itself.
     if (!event.defaultPrevented) event.currentTarget.scrollLeft += event.deltaY
@@ -115,9 +137,6 @@
         </select>
       </span>
       <span class="grow" data-tauri-drag-region></span>
-      <span class="lcd hotkey" style={nine('lcd-bezel')} data-tauri-drag-region title="Opens and hides the mixer">
-        {settings.hotkey.toUpperCase()}
-      </span>
       <button
         type="button"
         class="title-button"
@@ -129,8 +148,12 @@
         style:background-image={url(settings.open ? 'title-button-pressed' : 'title-button')}
         onclick={() => openSettings(!settings.open)}
       >
-        <svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
-          <path d="M3 0h2v1h1v1h1v1h1v2h-1v1h-1v1h-1v1h-2v-1h-1v-1h-1v-1h-1v-2h1v-1h1v-1h1zM3 3v2h2v-2z" />
+<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">
+          <!-- A gear, pixel by pixel: eight teeth, a ring and a hole. -->
+          <path
+            fill-rule="evenodd"
+            d="M5 0h2v2h-2zM5 10h2v2h-2zM0 5h2v2h-2zM10 5h2v2h-2zM1 1h2v2h-2zM9 1h2v2h-2zM1 9h2v2h-2zM9 9h2v2h-2zM4 2h4v1h1v1h1v4h-1v1h-1v1h-4v-1h-1v-1h-1v-4h1v-1h1zM5 4h2v1h1v2h-1v1h-2v-1h-1v-2h1z"
+          />
         </svg>
       </button>
       <button type="button" class="title-button" aria-label="Minimize" title="Minimize" style:background-image={url('title-button')} onclick={minimizeWindow}>
@@ -147,7 +170,16 @@
       <p class="notice" role="status">{notice.toUpperCase()}</p>
     {/if}
 
-    <main class="channels" onwheel={sideways}>
+    <div class="well" style={nine('fx-bay', 'fx-bay')}>
+    <main
+      class="channels"
+      class:panning={pan !== null && pan.moved}
+      onwheel={sideways}
+      onpointerdown={panStart}
+      onpointermove={panMove}
+      onpointerup={panEnd}
+      onpointercancel={panEnd}
+    >
       {#if mixer && !mixer.device}
         <p class="empty">NO OUTPUT DEVICE.<br />PLUG IN SPEAKERS OR HEADPHONES.</p>
       {:else if mixer && programs.length === 0}
@@ -164,6 +196,7 @@
         </div>
       {/each}
     </main>
+    </div>
   </div>
 
   <div class="divider">
@@ -250,7 +283,8 @@
   :global(body) {
     margin: 0;
     overflow: hidden;
-    background: #0e0e10;
+    /* The window is see-through: the frame's own outline is its shape, like the old skins. */
+    background: transparent;
     color: var(--skin-text);
     font-family: var(--pixel-font);
     user-select: none;
@@ -263,16 +297,34 @@
   }
 
   :global(::-webkit-scrollbar) {
-    height: 8px;
-    width: 8px;
+    height: 14px;
+    width: 14px;
   }
 
+  /* A steel bar with a hard pixel bevel, grip lines in the middle. */
   :global(::-webkit-scrollbar-thumb) {
-    background: #5a3a38;
+    background:
+      repeating-linear-gradient(to right, transparent 0 4px, #3a3a40 4px 6px) center / 18px 6px no-repeat,
+      #8a8a92;
+    box-shadow:
+      inset 2px 2px 0 #d8d8de,
+      inset -2px -2px 0 #3a3a40,
+      0 0 0 2px #0a0a0c;
+  }
+
+  :global(::-webkit-scrollbar-thumb:hover) {
+    background-color: #a0a0a8;
   }
 
   :global(::-webkit-scrollbar-track) {
-    background: #120808;
+    background: #160606;
+    box-shadow:
+      inset 2px 2px 0 #050202,
+      inset -2px -2px 0 #3a1414;
+  }
+
+  :global(::-webkit-scrollbar-button) {
+    display: none;
   }
 
   :global(.skin-button) {
@@ -484,15 +536,28 @@
     color: #ffb03a;
   }
 
-  .channels {
+  /* A recessed well: the channels scroll inside it and are cut by its bezel, not by thin air. */
+  .well {
     flex: 1;
     min-height: 0;
     display: flex;
-    gap: 6px;
     margin-left: 56px;
-    padding: 18px 0 6px;
+  }
+
+  .channels {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 6px;
+    /* Room for the selected strip's glow, which a scrolling box would cut. */
+    padding: 22px 6px 4px;
+    margin: -4px -6px 0;
     overflow-x: auto;
     overflow-y: hidden;
+  }
+
+  .channels.panning {
+    cursor: grabbing;
   }
 
   .slot {

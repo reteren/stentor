@@ -191,9 +191,10 @@
     color: var(--skin-text);
   }
 
+  /* The bezel's insets are 8 px at the sides and 6 px top and bottom: the box fits a 32 px icon exactly. */
   .icon {
-    width: 40px;
-    height: 40px;
+    width: 48px;
+    height: 44px;
     display: grid;
     place-items: center;
   }
@@ -250,6 +251,8 @@
 
   .slot {
     position: relative;
+    /* The cap is wider than the slot and must stay above the meter beside it. */
+    z-index: 1;
     width: 24px;
     cursor: grab;
     touch-action: none;
