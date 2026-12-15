@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/stentor-core", "crates/stentor-audio", "src-tauri"]
+members = ["crates/stentor-core", "crates/stentor-audio", "crates/stentor-gpui", "src-tauri"]
 
 [workspace.package]
 version = "1.0.8"
