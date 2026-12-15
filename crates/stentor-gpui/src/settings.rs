@@ -1,6 +1,7 @@
 //! The settings drawer, after `Settings.svelte`, `ColorPicker.svelte`, `DuckingSettings.svelte` and
 //! `DeviceSelect.svelte`.
 
+use crate::ui::KeepHand;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -169,7 +170,7 @@ pub struct Drawer {
     /// When the hotkey began to listen: its words blink from then.
     listening: Instant,
     /// Opening or closing, and since when.
-    motion: Option<(bool, Instant)>,
+    pub motion: Option<(bool, Instant)>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -509,6 +510,7 @@ impl Stentor {
                 .h(px(height))
                 .opacity(shown)
                 .occlude()
+                .keep_hand()
                 .child(
                     art(Art::Shadow)
                         .absolute()

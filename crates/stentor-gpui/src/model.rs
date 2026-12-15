@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use stentor_audio::{MasterState, MeterState, MixerState};
-use stentor_core::{Color, Ducking, Effects, Role, VoiceTuning};
+use stentor_core::{Color, Ducking, Effects};
 
 /// The settings as the window shows them.
 #[derive(Clone, Debug)]
@@ -54,14 +54,4 @@ pub struct Model {
     /// The device's own volume and level.
     pub master: Option<MasterState>,
     pub prefs: Prefs,
-}
-
-impl Model {
-    pub fn role(&self, program: &str) -> Option<Role> {
-        self.prefs.ducking.roles.get(program).copied()
-    }
-
-    pub fn voice(&self, program: &str) -> VoiceTuning {
-        self.prefs.ducking.tuning(program)
-    }
 }

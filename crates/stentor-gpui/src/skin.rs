@@ -154,8 +154,3 @@ fn slices() -> HashMap<String, Insets> {
         })
         .collect()
 }
-
-/// `#rrggbb` as a GPUI color.
-pub fn hex(rgb_hex: u32) -> Rgba {
-    rgb(rgb_hex)
-}

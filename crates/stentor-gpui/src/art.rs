@@ -52,10 +52,6 @@ pub const BRIGHT: f32 = 1.3;
 pub const GLOW: f32 = 6.;
 
 impl Art {
-    pub fn nine(name: &'static str) -> Self {
-        Self::Nine(name, name, Repeat::Round)
-    }
-
     fn draw(&self, skin: &Skin, icons: &HashMap<String, Bitmap>, w: u32, h: u32, scale: f32) -> Raster {
         let mut raster = Raster::new(w, h);
         let all = Area::new(0., 0., w as f32, h as f32);

@@ -7493,13 +7493,17 @@ dependencies = [
 name = "stentor-gpui"
 version = "1.0.8"
 dependencies = [
+ "async-channel",
  "gpui-kit",
  "image",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "stentor-audio",
  "stentor-core",
+ "tempfile",
  "windows 0.62.2",
+ "windows-registry",
 ]
 
 [[package]]

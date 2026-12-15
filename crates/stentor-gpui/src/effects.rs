@@ -1,6 +1,7 @@
 //! Balance, pitch and the equalizer of the selected program, after `Knob.svelte`, `Equalizer.svelte` and
 //! `EqBand.svelte`.
 
+use crate::ui::KeepHand;
 use gpui_kit::{
     canvas, div, point, prelude::FluentBuilder, px, size, Bounds, Context, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Rgba,
@@ -28,6 +29,7 @@ pub fn effects(this: &Stentor, skin: &Skin, cx: &mut Context<Stentor>) -> impl I
         .mt(px(10.))
         .child(
             framed("fx-bay", "fx-bay", Pad(4., 4., 4., 4.))
+                .keep_hand()
                 .flex()
                 .gap(px(10.))
                 .child(knob(
@@ -51,6 +53,7 @@ pub fn effects(this: &Stentor, skin: &Skin, cx: &mut Context<Stentor>) -> impl I
         )
         .child(
             framed("fx-bay", "fx-bay", Pad::sym(0., 6.))
+                .keep_hand()
                 .flex_1()
                 .child(equalizer(this, name, &fx, curve, skin, cx)),
         )

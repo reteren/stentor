@@ -1,10 +1,20 @@
 //! Small pieces every part of the window is made of, after the web window's CSS.
 
-use gpui_kit::{div, px, Div, Hsla, IntoElement, ParentElement, Pixels, Rgba, SharedString, Styled};
+use gpui_kit::{div, px, Div, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled};
 
 use crate::art::{art, Art};
 use crate::raster::Repeat;
 use crate::skin::{Insets, PIXEL};
+
+/// The hand pressed here works the controls and does not move the window, as `data-tauri-drag-region="false"`
+/// did in the web window. Everywhere else the window follows the hand.
+pub trait KeepHand: gpui_kit::InteractiveElement + Sized {
+    fn keep_hand(self) -> Self {
+        self.on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+}
+
+impl<E: gpui_kit::InteractiveElement> KeepHand for E {}
 
 /// Padding of a box, CSS order: top, right, bottom, left.
 #[derive(Clone, Copy, Default)]
@@ -96,10 +106,6 @@ pub fn text_centred(content: impl Into<SharedString>, size: f32, line: f32, colo
 
 pub fn rgba(hex: u32) -> Rgba {
     gpui_kit::rgb(hex)
-}
-
-pub fn p(v: f32) -> Pixels {
-    px(v)
 }
 
 /// An element as it is, for lists of children of different types.

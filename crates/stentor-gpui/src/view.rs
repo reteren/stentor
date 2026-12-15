@@ -1,5 +1,6 @@
 //! The mixer window, after the web window's `App.svelte`.
 
+use crate::ui::KeepHand;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -233,6 +234,9 @@ impl Render for Stentor {
             .relative()
             .font_family("Silkscreen")
             .track_focus(&self.focus)
+            // The web window was a drag region all over: the hand moves the window wherever no control
+            // keeps it.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
                 // Esc closes the settings, unless the hotkey is listening for it.
                 if e.keystroke.key == "escape" && this.model.prefs.open && !this.model.prefs.recording {
@@ -284,6 +288,7 @@ impl Stentor {
             })
             .child(
                 framed("fx-bay", "fx-bay", Pad::NONE)
+                    .keep_hand()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -324,6 +329,7 @@ impl Stentor {
             .child(logo(skin))
             .child(
                 framed("lcd-bezel", "lcd-bezel", Pad::sym(0., 6.))
+                    .keep_hand()
                     .id("device")
                     .relative()
                     .h(px(26.))
@@ -440,6 +446,7 @@ fn title_button(
         .relative()
         .w(px(32.))
         .h(px(28.))
+        .keep_hand()
         .cursor_pointer()
         .active(|s| s.top(px(2.)))
         .flex()

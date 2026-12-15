@@ -50,8 +50,6 @@ impl Part {
 pub enum Repeat {
     /// Repeated, each copy scaled so that a whole number of them fits.
     Round,
-    /// One copy stretched over the whole room.
-    Stretch,
 }
 
 /// Straight RGBA pixels of the screen.
@@ -72,6 +70,7 @@ impl Raster {
         Self { w, h, px: vec![[0; 4]; (w * h) as usize] }
     }
 
+    #[cfg(test)]
     pub fn at(&self, x: u32, y: u32) -> [u8; 4] {
         self.px[(y * self.w + x) as usize]
     }
@@ -260,11 +259,6 @@ impl Raster {
         let buffer = RgbaImage::from_raw(self.w, self.h, bytes).expect("the size matches the pixels");
         Arc::new(RenderImage::new(vec![Frame::new(buffer)]))
     }
-
-    /// The pixels as a picture, to compare with the web window.
-    pub fn to_rgba(&self) -> RgbaImage {
-        RgbaImage::from_raw(self.w, self.h, self.px.concat()).expect("the size matches the pixels")
-    }
 }
 
 /// A square RGBA picture drawn smoothly into `size` pixels, as a canvas `drawImage` does (bilinear,
@@ -365,7 +359,6 @@ fn fit(length: f32, room: f32, repeat: Repeat) -> (u32, f32) {
         return (0, 0.);
     }
     match repeat {
-        Repeat::Stretch => (1, room),
         Repeat::Round => {
             let count = ((room / length).round() as u32).max(1);
             (count, room / count as f32)
@@ -411,7 +404,6 @@ mod tests {
     fn round_fits_a_whole_number_of_copies() {
         assert_eq!(fit(10., 34., Repeat::Round), (3, 34. / 3.));
         assert_eq!(fit(10., 4., Repeat::Round), (1, 4.));
-        assert_eq!(fit(10., 34., Repeat::Stretch), (1, 34.));
     }
 
     #[test]

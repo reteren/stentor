@@ -1,5 +1,6 @@
 //! The device's own volume in a bay of the frame, after `MasterBay.svelte`.
 
+use crate::ui::KeepHand;
 use gpui_kit::{
     div, px, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
 };
@@ -31,6 +32,7 @@ pub fn bay(this: &Stentor, skin: &Skin, low: bool, cx: &mut Context<Stentor>) ->
         .top_0()
         .w(px(152.))
         .bottom(px(if low { 0. } else { BELOW }))
+        .keep_hand()
         .flex()
         .flex_col()
         .child(art(tile("master-bay-top", 100, false)).flex_none().h(px(100.)))
