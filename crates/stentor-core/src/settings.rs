@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Ducking, Effects, Themes};
+use crate::{Color, Ducking, Effects, Themes, MAIN_COLOR};
 
 /// User settings, kept in `settings.json`. Unknown and missing fields are fine,
 /// so old and new versions can read each other's file.
@@ -18,6 +18,8 @@ pub struct Settings {
     /// Equalizer, balance and pitch by program, only where the user changed them.
     pub effects: BTreeMap<String, Effects>,
     pub ducking: Ducking,
+    /// The main color of the skin. All its other reds follow it.
+    pub color: Color,
     pub themes: Themes,
     /// Starting with Windows was turned on once. From then on Windows keeps the
     /// answer and the user decides.
@@ -32,6 +34,7 @@ impl Default for Settings {
             boosts: BTreeMap::new(),
             effects: BTreeMap::new(),
             ducking: Ducking::default(),
+            color: MAIN_COLOR,
             themes: Themes::default(),
             autostart_decided: false,
         }

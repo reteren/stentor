@@ -8,6 +8,7 @@
     type Program,
     type Settings,
   } from './api'
+  import ColorPicker from './ColorPicker.svelte'
   import DeviceSelect from './DeviceSelect.svelte'
   import DuckingSettings from './DuckingSettings.svelte'
 
@@ -67,6 +68,8 @@
     </label>
   </section>
 
+  <ColorPicker color={settings.color} drawn={settings.drawn_color} />
+
   <DuckingSettings ducking={settings.ducking} names={settings.role_names} {programs} />
 
 </aside>
@@ -121,6 +124,14 @@
     text-align: left;
     padding: 0 10px;
     font: 13px var(--digits);
+    color: var(--cap-text);
+    background: var(--cap);
+    border: 1px solid var(--cap-edge);
+    border-radius: 6px;
+  }
+
+  .hotkey:hover {
+    border-color: var(--text);
   }
 
   .hotkey.recording {

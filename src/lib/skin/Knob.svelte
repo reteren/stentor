@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { px, url } from './skin'
+  import { px, url } from './skin.svelte'
 
   interface Props {
     label: string
@@ -140,11 +140,11 @@
     top: 4px;
     width: 4px;
     height: 30%;
-    background: #ff3a2a;
+    background: var(--accent);
   }
 
   .dial:focus-visible {
-    outline: 2px solid #ff5a48;
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 

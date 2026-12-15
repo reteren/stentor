@@ -1,7 +1,7 @@
 <script lang="ts">
   import { programIcon, setMuted, setVolume, type Meter as Level, type Program } from '../api'
   import { drag, MAX, step, Wheel } from '../fader'
-  import { nine, url } from './skin'
+  import { nine, url } from './skin.svelte'
 
   interface Props {
     program: Program
@@ -173,7 +173,7 @@
 
   /* The strip the effects below act on. */
   .selected {
-    filter: drop-shadow(0 0 2px #ff3a2a) drop-shadow(0 0 1px #ff3a2a);
+    filter: drop-shadow(0 0 2px var(--accent)) drop-shadow(0 0 1px var(--accent));
   }
 
   h2 {
@@ -246,7 +246,7 @@
     left: -2px;
     right: -2px;
     height: 4px;
-    background: #f3cfc0;
+    background: var(--text);
   }
 
   .slot {
@@ -259,7 +259,7 @@
   }
 
   .slot:focus-visible {
-    outline: 2px solid #ff5a48;
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 
@@ -286,7 +286,7 @@
 
   .led {
     bottom: 0;
-    background: repeating-linear-gradient(to top, #ff3030 0 4px, #3a0606 4px 6px);
+    background: repeating-linear-gradient(to top, var(--led) 0 4px, var(--led-off) 4px 6px);
   }
 
   .peak {
@@ -313,7 +313,7 @@
 
   .muted .lcd {
     text-decoration: line-through;
-    color: #8a5a50;
+    color: var(--off-text);
   }
 
   .ducked {

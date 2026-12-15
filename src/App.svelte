@@ -20,13 +20,16 @@
   import Knob from './lib/skin/Knob.svelte'
   import MasterBay from './lib/skin/MasterBay.svelte'
   import SkinChannel from './lib/skin/SkinChannel.svelte'
-  import { DEFAULT_BANDS, nine, url } from './lib/skin/skin'
+  import { DEFAULT_BANDS, nine, paintSkin, url } from './lib/skin/skin.svelte'
 
   let view = $state<View | null>(null)
   let settings = $state<AppSettings>(window.startSettings)
   let meters = $state<Record<string, Meter>>({})
   watchView((next) => (view = next))
-  watchSettings((next) => (settings = next))
+  watchSettings((next) => {
+    settings = next
+    paintSkin(next.skin)
+  })
   watchMeters((next) => (meters = Object.fromEntries(next.map((m) => [m.id, m]))))
 
   const still = matchMedia('(prefers-reduced-motion: reduce)')
@@ -93,7 +96,15 @@
     [5, 'left: 24px; bottom: 120px', 128, 204],
   ] as const
 
-  function escape(event: KeyboardEvent) {
+  /** Keys of the browser inside the window: reload, print, find, save, zoom and so on. */
+  function browserKey({ key, ctrlKey, altKey }: KeyboardEvent): boolean {
+    if (['F3', 'F5', 'F7', 'BrowserBack', 'BrowserForward'].includes(key)) return true
+    if (altKey && !ctrlKey) return key === 'ArrowLeft' || key === 'ArrowRight'
+    return ctrlKey && !altKey && ['f', 'g', 'o', 'p', 'r', 's', 'u', '+', '-', '=', '0'].includes(key.toLowerCase())
+  }
+
+  function keys(event: KeyboardEvent) {
+    if (browserKey(event)) event.preventDefault()
     if (event.key !== 'Escape' || !settings.open) return
     openSettings(false)
     document.querySelector<HTMLElement>('[aria-controls="settings"]')?.focus()
@@ -127,26 +138,27 @@
   }
 </script>
 
-<svelte:window onkeydown={escape} />
+<svelte:window onkeydown={keys} oncontextmenu={(event) => event.preventDefault()} />
 
-<div class="win">
+<!-- The iron and the frame move the window; the panels and what is on them do not. -->
+<div class="win" data-tauri-drag-region="deep">
   <i class="plate" style:background-image={url('plate-iron')}></i>
   {#each STAINS as [n, place, w, h] (n)}
     <i class="blood" style="{place}; width: {w}px; height: {h}px" style:background-image={url(`blood-${n}`)}></i>
   {/each}
-  <i class="edge top" data-tauri-drag-region style:background-image={url('frame-edge-top')}></i>
+  <i class="edge top" style:background-image={url('frame-edge-top')}></i>
   <i class="edge bottom" style:background-image={url('frame-edge-bottom')}></i>
   <i class="edge left" style:background-image={url('frame-edge-left')}></i>
   <i class="edge right" style:background-image={url('frame-edge-right')}></i>
   {#each ['tl', 'tr', 'bl', 'br'] as corner (corner)}
-    <i class="corner {corner}" data-tauri-drag-region style:background-image={url(`frame-corner-${corner}`)}></i>
+    <i class="corner {corner}" style:background-image={url(`frame-corner-${corner}`)}></i>
   {/each}
 
   <div class="upper">
     <MasterBay device={mixer?.device ?? null} />
 
-    <header class="title" data-tauri-drag-region>
-      <span class="logo" data-tauri-drag-region>STENTOR</span>
+    <header class="title">
+      <span class="logo">STENTOR</span>
       <span class="lcd device" style={nine('lcd-bezel')}>
         <select
           aria-label="Output"
@@ -159,7 +171,7 @@
           {/each}
         </select>
       </span>
-      <span class="grow" data-tauri-drag-region></span>
+      <span class="grow"></span>
       <button
         type="button"
         class="title-button"
@@ -190,7 +202,7 @@
       <p class="notice" role="status">{notice.toUpperCase()}</p>
     {/if}
 
-    <div class="well" style={nine('fx-bay', 'fx-bay')}>
+    <div class="well" data-tauri-drag-region="false" style={nine('fx-bay', 'fx-bay')}>
     <main
       class="channels"
       class:panning={pan !== null && pan.moved}
@@ -226,7 +238,7 @@
   </div>
 
   <div class="fx">
-    <div class="knobs" style={nine('fx-bay', 'fx-bay')}>
+    <div class="knobs" data-tauri-drag-region="false" style={nine('fx-bay', 'fx-bay')}>
       <Knob
         label="BALANCE"
         value={fx.balance}
@@ -250,7 +262,7 @@
         frames={64}
       />
     </div>
-    <div class="eq-bay" style={nine('fx-bay', 'fx-bay')}>
+    <div class="eq-bay" data-tauri-drag-region="false" style={nine('fx-bay', 'fx-bay')}>
       <Equalizer
         name={(selected?.name ?? 'NO PROGRAM').toUpperCase()}
         effects={fx}
@@ -262,7 +274,7 @@
   </div>
 
   {#if settings.open}
-    <div class="drawer" id="settings" in:fly={{ x: travel(32), duration: 260, easing: quintOut }} out:fly={{ x: travel(32), duration: 160 }}>
+    <div class="drawer" id="settings" data-tauri-drag-region="false" in:fly={{ x: travel(32), duration: 260, easing: quintOut }} out:fly={{ x: travel(32), duration: 160 }}>
       <Settings {settings} devices={mixer?.devices ?? []} programs={programs} />
     </div>
   {/if}
@@ -277,26 +289,12 @@
   :global(:root) {
     color-scheme: dark;
     --pixel-font: Silk, monospace;
-    --skin-text: #f3cfc0;
-    --skin-soft: #c09a90;
-    --lcd-text: #ff4a3a;
-    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-    /* What the settings panel paints with. */
     --digits: Silk, monospace;
-    --ground: #0e0e10;
-    --ground-text: #f3cfc0;
-    --panel: #1a1416;
-    --hover-panel: #241c1e;
-    --text: #f3cfc0;
-    --soft: #b08c84;
-    --hot: #ff3a2a;
-    --hot-text: #ff6a5a;
-    --accent: #ff3a2a;
-    --slot: #0c0808;
-    --cap: #2c2426;
-    --cap-edge: #5a4448;
-    --cap-text: #f3cfc0;
-    --cap-accent: #ff3a2a;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    /* The colors come from the program (`paintSkin`): they all follow one main color. */
+    --skin-text: var(--text);
+    --cap-text: var(--text);
+    --cap-accent: var(--accent);
   }
 
   :global(body) {
@@ -311,7 +309,7 @@
   }
 
   :global(::selection) {
-    background: #ff3a2a;
+    background: var(--accent);
     color: #0e0e10;
   }
 
@@ -320,26 +318,42 @@
     width: 14px;
   }
 
-  /* A steel bar with a hard pixel bevel, grip lines in the middle. */
+  /* A length of the frame's steel pipe, with a ribbed sleeve in the middle. */
   :global(::-webkit-scrollbar-thumb) {
+    --along: to bottom;
+    --across: to right;
     background:
-      repeating-linear-gradient(to right, transparent 0 4px, #3a3a40 4px 6px) center / 18px 6px no-repeat,
-      #8a8a92;
-    box-shadow:
-      inset 2px 2px 0 #d8d8de,
-      inset -2px -2px 0 #3a3a40,
-      0 0 0 2px #0a0a0c;
+      repeating-linear-gradient(var(--across), transparent 0 4px, #1d1615 4px 6px) center / var(--sleeve) no-repeat,
+      linear-gradient(
+        var(--along),
+        #4e4a46 0 2px,
+        #87827d 2px 4px,
+        #d3cfcb 4px 6px,
+        #87827d 6px 8px,
+        #605e59 8px 10px,
+        #3d3a37 10px 12px,
+        #282221 12px
+      );
+    box-shadow: inset 0 0 0 1px #10110f;
   }
 
-  :global(::-webkit-scrollbar-thumb:hover) {
-    background-color: #a0a0a8;
+  :global(::-webkit-scrollbar-thumb:horizontal) {
+    --sleeve: 34px 100%;
+    border-inline: 2px solid #10110f;
+  }
+
+  :global(::-webkit-scrollbar-thumb:vertical) {
+    --along: to right;
+    --across: to bottom;
+    --sleeve: 100% 34px;
+    border-block: 2px solid #10110f;
   }
 
   :global(::-webkit-scrollbar-track) {
-    background: #160606;
+    background: var(--track);
     box-shadow:
-      inset 2px 2px 0 #050202,
-      inset -2px -2px 0 #3a1414;
+      inset 2px 2px 0 var(--track-dark),
+      inset -2px -2px 0 var(--track-light);
   }
 
   :global(::-webkit-scrollbar-button) {
@@ -351,7 +365,7 @@
     padding: 0 6px;
     border-style: solid;
     font: 16px/12px var(--pixel-font);
-    color: #d8c4bc;
+    color: var(--button-text);
     background: none;
     cursor: pointer;
     image-rendering: pixelated;
@@ -367,7 +381,7 @@
 
   :global(.skin-button:focus-visible),
   :global(.title-button:focus-visible) {
-    outline: 2px solid #ff5a48;
+    outline: 2px solid var(--focus);
     outline-offset: 1px;
   }
 
@@ -511,8 +525,8 @@
   }
 
   .device select option {
-    background: #1a0808;
-    color: #ff6a5a;
+    background: var(--list);
+    color: var(--hot-text);
   }
 
   .grow {
@@ -633,6 +647,14 @@
     position: relative;
   }
 
+  /* Pulled this low, the window is the mixer alone. The effects keep working. */
+  @media (max-height: 799px) {
+    .divider,
+    .fx {
+      display: none;
+    }
+  }
+
   .knobs {
     display: flex;
     gap: 10px;
@@ -652,7 +674,7 @@
     z-index: 5;
     display: flex;
     width: min(340px, calc(100% - 112px));
-    box-shadow: 0 0 0 2px #5a3a38, 0 12px 32px rgb(0 0 0 / 0.6);
+    box-shadow: 0 0 0 2px var(--cap-edge), 0 12px 32px rgb(0 0 0 / 0.6);
   }
 
   @media (prefers-reduced-motion: reduce) {

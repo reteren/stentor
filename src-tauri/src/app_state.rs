@@ -6,7 +6,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 use stentor_audio::{program_name, MeterState, Mixer, MixerEvent, MixerState};
-use stentor_core::{load_json, save_json, Ducking, Palette, Settings, Theme, ThemeColors};
+use stentor_core::{
+    load_json, save_json, Color, Ducking, Palette, Settings, Skin, Theme, ThemeColors, MAIN_COLOR,
+};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::autostart::Autostart;
@@ -37,6 +39,10 @@ pub struct SettingsView {
     ducking: Ducking,
     /// Names of the programs with a role, which may not run now.
     role_names: BTreeMap<String, String>,
+    /// The main color of the skin, and the one it was drawn in.
+    color: Color,
+    drawn_color: Color,
+    skin: Skin,
     themes: Vec<Theme>,
     /// Id of the theme in use.
     theme: String,
@@ -162,6 +168,9 @@ impl AppState {
                 .map(|id| (id.clone(), program_name(Path::new(id))))
                 .collect(),
             ducking: settings.ducking,
+            color: settings.color,
+            drawn_color: MAIN_COLOR,
+            skin: Skin::new(settings.color),
             themes: settings.themes.all(dark),
             own_theme: settings.themes.is_own(),
             palette: theme.colors.palette(),

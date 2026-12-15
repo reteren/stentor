@@ -65,6 +65,7 @@ fn main() {
             commands::record_hotkey,
             commands::set_hotkey,
             commands::set_ducking,
+            commands::set_color,
             commands::choose_theme,
             commands::set_theme_color,
             commands::rename_theme,

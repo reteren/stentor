@@ -80,6 +80,14 @@ export interface Ducking {
   back_ms: number
 }
 
+/** The colors of the window in its main color. */
+export interface Skin {
+  /** Bitmap pixels to swap: from, to. */
+  pixels: [string, string][]
+  /** Everything that is not a bitmap: CSS names and colors. */
+  paint: Record<string, string>
+}
+
 export type ThemeColor = 'background' | 'panel' | 'text' | 'accent' | 'boost'
 export type ThemeColors = Record<ThemeColor, string>
 
@@ -93,6 +101,10 @@ export interface Settings {
   hotkey_problem: string | null
   ducking: Ducking
   role_names: Record<string, string>
+  /** The main color of the skin, and the one it was drawn in. */
+  color: string
+  drawn_color: string
+  skin: Skin
   themes: { id: string; name: string; colors: ThemeColors }[]
   theme: string
   own_theme: boolean
@@ -139,6 +151,7 @@ export const setAutostart = (on: boolean) => invoke('set_autostart', { on })
 export const recordHotkey = (on: boolean) => invoke('record_hotkey', { on })
 export const setHotkey = (press: KeyPress) => invoke('set_hotkey', { press })
 export const setDucking = (ducking: Ducking, last = true) => invoke('set_ducking', { ducking, last })
+export const setColor = (color: string, last: boolean) => invoke('set_color', { color, last })
 export const chooseTheme = (id: string) => invoke('choose_theme', { id })
 export const setThemeColor = (which: ThemeColor, color: string, last: boolean) =>
   invoke('set_theme_color', { which, color, last })

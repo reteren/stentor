@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getMaster, setMaster, type Master } from '../api'
-  import { nine, url } from './skin'
+  import { nine, url } from './skin.svelte'
 
   /** The device whose volume this is; `null` is the Windows default. */
   let { device }: { device: string | null } = $props()
@@ -70,7 +70,7 @@
   <i class="top" style:background-image={url('master-bay-top')}></i>
   <i class="mid" style:background-image={url('master-bay-mid')}></i>
   <i class="bottom" style:background-image={url('master-bay-bottom')}></i>
-  <div class="lane" class:muted>
+  <div class="lane" class:muted data-tauri-drag-region="false">
     <span class="name">MASTER</span>
     <div class="fader">
       <div
@@ -182,7 +182,7 @@
   }
 
   .slot:focus-visible {
-    outline: 2px solid #ff5a48;
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 
@@ -206,7 +206,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    background: repeating-linear-gradient(to top, #ff3030 0 4px, #3a0606 4px 6px);
+    background: repeating-linear-gradient(to top, var(--led) 0 4px, var(--led-off) 4px 6px);
   }
 
   .lcd {
@@ -220,6 +220,6 @@
 
   .muted .lcd {
     text-decoration: line-through;
-    color: #8a5a50;
+    color: var(--off-text);
   }
 </style>

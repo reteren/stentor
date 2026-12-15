@@ -134,6 +134,18 @@ pub fn set_ducking(app: AppHandle, state: State<AppState>, ducking: Ducking, las
     state.send_settings(&app);
 }
 
+/// The main color of the skin. `last` is false while the user still drags.
+#[tauri::command]
+pub fn set_color(app: AppHandle, state: State<AppState>, color: Color, last: bool) {
+    let change = |s: &mut Settings| s.color = color;
+    if last {
+        state.change_settings(&app, change);
+    } else {
+        state.preview_settings(change);
+    }
+    state.send_settings(&app);
+}
+
 #[tauri::command]
 pub fn choose_theme(app: AppHandle, state: State<AppState>, id: &str) {
     state.change_settings(&app, |s| s.themes.choose(id));

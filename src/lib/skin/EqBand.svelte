@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { nine, px, url } from './skin'
+  import { nine, px, url } from './skin.svelte'
 
   interface Props {
     label: string
@@ -94,7 +94,7 @@
   }
 
   .slot:focus-visible {
-    outline: 2px solid #ff5a48;
+    outline: 2px solid var(--focus);
   }
 
   .cap {

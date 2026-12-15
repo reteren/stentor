@@ -1,7 +1,7 @@
 <script lang="ts">
   import EqBand from './EqBand.svelte'
   import { eqCurve, type Band, type Effects } from '../api'
-  import { nine, PIXEL, px } from './skin'
+  import { color, nine, PIXEL, px } from './skin.svelte'
 
   interface Props {
     /** The program it acts on. */
@@ -52,19 +52,20 @@
     if (!ctx) return
     ctx.clearRect(0, 0, W, H)
     // Grid: dotted lines at the marked frequencies and at 0 dB.
-    ctx.fillStyle = '#3a0c0c'
+    ctx.fillStyle = color('graph-grid')
     for (const mark of MARKS) for (let y = 0; y < H; y += 2) ctx.fillRect(Math.round(xOf(mark)), y, 1, 1)
     for (const db of [-12, -6, 6, 12]) for (let x = 0; x < W; x += 2) ctx.fillRect(x, Math.round(yOf(db)), 1, 1)
-    ctx.fillStyle = '#5a1414'
+    ctx.fillStyle = color('graph-zero')
     for (let x = 0; x < W; x++) ctx.fillRect(x, Math.round(yOf(0)), 1, 1)
     // The curve, filled down to 0 dB, one skin pixel per column.
     const zero = Math.round(yOf(0))
     let last = Math.round(yOf(curve[0] ?? 0))
     for (let x = 0; x < W; x++) {
       const y = Math.round(Math.min(H - 1, Math.max(0, yOf(curve[x] ?? 0))))
-      ctx.fillStyle = on ? 'rgba(255, 58, 42, 0.22)' : 'rgba(122, 42, 36, 0.2)'
+      ctx.fillStyle = color(on ? 'accent' : 'curve-off')
+      ctx.globalAlpha = 0.22
       ctx.fillRect(x, Math.min(y, zero), 1, Math.abs(zero - y))
-      ctx.fillStyle = on ? '#ff3a2a' : '#7a2a24'
+      ctx.globalAlpha = 1
       for (let fill = Math.min(y, last); fill <= Math.max(y, last); fill++) ctx.fillRect(x, fill, 1, 1)
       last = y
     }
@@ -203,7 +204,7 @@
 
   .graph {
     line-height: 0;
-    background: #120404;
+    background: var(--graph);
     background-clip: padding-box;
   }
 
@@ -245,7 +246,7 @@
   }
 
   .point .fill {
-    fill: #120404;
+    fill: var(--graph);
   }
 
   .point .ring {
@@ -262,7 +263,7 @@
   }
 
   .point.active {
-    color: #120404;
+    color: var(--graph);
   }
 
   .mark {
@@ -270,7 +271,7 @@
     bottom: 2px;
     translate: -50% 0;
     font: 8px/8px var(--pixel-font);
-    color: #8a4a40;
+    color: var(--off-text);
     pointer-events: none;
   }
 
