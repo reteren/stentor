@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use common::{session_of, Recorder, Res, Source};
 use stentor_audio::{list_sessions, set_session_state, Mixer, MixerEvent, Recovery, SessionVolume};
-use stentor_core::{Ducking, Role};
+use stentor_core::{Ducking, Role, VoiceTuning, BOOST_SESSION_VOLUME};
 
 const TONE_PEAK: f32 = 0.004;
 const SAFE_OUTPUT: f32 = 0.01;
@@ -241,6 +241,39 @@ fn main() -> Res {
     mixer.set_ducking(Ducking { roles: BTreeMap::new(), ..ducking.clone() });
     let took = music.reaches(0.8);
     report.line("without a role the volume is back", took.is_some(), format!("{took:?}"));
+
+    // Half the strength is half the decibels.
+    voice.talk(false)?;
+    music.reaches(0.8);
+    let mut half = ducking.clone();
+    half.strengths.insert(music_id.clone(), 0.5);
+    mixer.set_ducking(half);
+    voice.talk(true)?;
+    let took = music.reaches(0.8 * DEPTH.sqrt());
+    report.line("half strength ducks half as much", took.is_some(), format!("{}", music.now()));
+
+    // Lifting quiet words needs the voice's own sound: it is captured.
+    let voice_volume = || session_of(&voice.0).map_or(-1.0, |s| s.volume);
+    let voice_was = voice_volume();
+    let mut lift = ducking.clone();
+    lift.voices.insert(voice_id.clone(), VoiceTuning { quiet: 0.7, loud: 0.7, lift_db: 12.0 });
+    mixer.set_ducking(lift);
+    let start = Instant::now();
+    while voice_volume() != BOOST_SESSION_VOLUME && start.elapsed() < ms(4000) {
+        sleep(ms(10));
+    }
+    let captured = voice_volume() == BOOST_SESSION_VOLUME;
+    let still = music.reaches(0.8 * DEPTH).is_some();
+    mixer.set_ducking(ducking.clone());
+    let start = Instant::now();
+    while voice_volume() != voice_was && start.elapsed() < ms(4000) {
+        sleep(ms(10));
+    }
+    report.line(
+        "lift captures the voice and lets it go",
+        captured && still && voice_volume() == voice_was,
+        format!("captured {captured}, ducks {still}, back to {}", voice_volume()),
+    );
 
     mixer.set_ducking(ducking);
     music.reaches(0.8 * DEPTH);

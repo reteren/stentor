@@ -70,12 +70,25 @@ export interface Master {
 
 export type Role = 'voice' | 'quieter'
 
+/** Settings of one voice program. */
+export interface VoiceTuning {
+  /** How much a quiet voice lowers the others, 0..1. */
+  quiet: number
+  /** The same for a loud voice. */
+  loud: number
+  /** dB the quiet parts of the voice get louder, 0..18. */
+  lift_db: number
+}
+
 export interface Ducking {
   on: boolean
   roles: Record<string, Role>
   threshold_db: number
-  /** 0.05..1 */
+  /** 0.05..1: where voices without their own settings begin. */
   depth: number
+  voices: Record<string, VoiceTuning>
+  /** 0..1 by quieter program */
+  strengths: Record<string, number>
   down_ms: number
   back_ms: number
 }

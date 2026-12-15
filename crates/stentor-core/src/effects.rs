@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::lift::MAX_LIFT_DB;
+
 pub const BANDS: usize = 7;
 pub const MAX_GAIN_DB: f32 = 18.0;
 pub const MAX_PITCH: f32 = 12.0;
@@ -30,12 +32,22 @@ pub struct Effects {
     pub balance: f32,
     /// Semitones.
     pub pitch: f32,
+    /// dB for the quiet parts. Comes from the settings of a voice program, not
+    /// from the equalizer's window.
+    #[serde(skip)]
+    pub lift_db: f32,
 }
 
 impl Default for Effects {
     fn default() -> Self {
         let freqs = [60.0, 150.0, 400.0, 1000.0, 2400.0, 6000.0, 15000.0];
-        Self { on: true, bands: freqs.map(|freq| Band { freq, gain: 0.0 }), balance: 0.0, pitch: 0.0 }
+        Self {
+            on: true,
+            bands: freqs.map(|freq| Band { freq, gain: 0.0 }),
+            balance: 0.0,
+            pitch: 0.0,
+            lift_db: 0.0,
+        }
     }
 }
 
@@ -56,12 +68,16 @@ impl Effects {
         }
         self.balance = within(self.balance, -1.0, 1.0, 0.0);
         self.pitch = within(self.pitch, -MAX_PITCH, MAX_PITCH, 0.0);
+        self.lift_db = within(self.lift_db, 0.0, MAX_LIFT_DB, 0.0);
         self
     }
 
     /// Whether the sound changes at all. If not, it need not be captured.
     pub fn audible(&self) -> bool {
-        (self.on && self.bands.iter().any(|b| b.gain != 0.0)) || self.balance != 0.0 || self.pitch != 0.0
+        (self.on && self.bands.iter().any(|b| b.gain != 0.0))
+            || self.balance != 0.0
+            || self.pitch != 0.0
+            || self.lift_db != 0.0
     }
 
     /// How much louder the equalizer makes the loudest band, 1 for not at all.

@@ -278,6 +278,11 @@ struct Duck {
 
 impl Duck {
     const NONE: Self = Self { factor: 1.0, depth: 1.0 };
+
+    /// For a program that follows only partly: 0 not at all, 1 fully.
+    fn by(self, strength: f32) -> Self {
+        Self { factor: self.factor.powf(strength), depth: self.depth.powf(strength) }
+    }
 }
 
 struct Program {
@@ -288,6 +293,10 @@ struct Program {
     /// shown and Windows decides.
     ours: bool,
     role: Option<Role>,
+    /// How much it follows the voices.
+    strength: f32,
+    /// dB for the quiet parts, if it is a voice.
+    lift_db: f32,
     duck: Duck,
     /// The user set a volume in the Windows mixer while it was ducked. It is
     /// left alone until the talking is over.
@@ -311,6 +320,8 @@ impl Program {
             channel: Channel::new(saved.unwrap_or(1.0), false),
             ours: saved.is_some(),
             role: None,
+            strength: 1.0,
+            lift_db: 0.0,
             duck: Duck::NONE,
             released: false,
             sessions: Vec::new(),
@@ -324,7 +335,7 @@ impl Program {
     }
 
     fn set_duck(&mut self, duck: Duck) {
-        self.duck = if self.role == Some(Role::Quieter) { duck } else { Duck::NONE };
+        self.duck = if self.role == Some(Role::Quieter) { duck.by(self.strength) } else { Duck::NONE };
         self.released &= self.duck.factor < 1.0;
     }
 
@@ -338,7 +349,12 @@ impl Program {
 
     fn set_effects(&mut self, effects: Effects) {
         self.effects = effects;
-        self.channel.set_effects(effects.audible() && !self.blocked);
+        self.channel.set_effects(self.sound().audible() && !self.blocked);
+    }
+
+    /// Everything that changes its sound.
+    fn sound(&self) -> Effects {
+        Effects { lift_db: self.lift_db, ..self.effects }
     }
 
     /// Volume of the Windows sessions when nothing is captured.
@@ -423,9 +439,10 @@ impl Program {
             }
             Step::Gain(gain) => {
                 let gain = gain * duck.factor;
+                let sound = self.sound();
                 for stream in &self.streams {
                     stream.set_gain(gain);
-                    stream.set_effects(&self.effects);
+                    stream.set_effects(&sound);
                 }
                 self.start_streams(device, gain, parents, recovery);
             }
@@ -460,6 +477,7 @@ impl Program {
         for stream in replaced {
             let _ = stream.stop_at(Some(self.plain_volume()), recovery);
         }
+        let sound = self.sound();
         for root in roots {
             if self.streams.iter().any(|s| s.root_pid() == root) {
                 continue;
@@ -467,7 +485,7 @@ impl Program {
             // Afterwards the program should be as loud as the fader says, or as
             // Windows allows, not at the volume it had long ago.
             let restore = Some(self.plain_volume());
-            match BoostStream::start(device, root, gain, &self.effects, restore, recovery) {
+            match BoostStream::start(device, root, gain, &sound, restore, recovery) {
                 Ok(stream) => {
                     for live in &mut self.sessions {
                         if stream.sessions().contains(&live.info.instance_id) {
@@ -530,7 +548,7 @@ impl Program {
             if let Some(shown) = self.sessions.iter().find(|l| l.info.active).or(self.sessions.first()) {
                 self.channel = Channel::new(shown.base(), shown.info.muted);
                 // Effects need the sound itself, so the volume is ours too.
-                self.ours = self.effects.audible() && !self.blocked && !is_attenuated(shown.base());
+                self.ours = self.sound().audible() && !self.blocked && !is_attenuated(shown.base());
                 self.set_effects(self.effects);
             }
             return;
@@ -602,7 +620,8 @@ struct Engine {
     guarded: bool,
     watched: bool,
     ducking: Ducking,
-    ducker: Ducker,
+    /// One for each voice program.
+    duckers: BTreeMap<String, Ducker>,
     duck: Duck,
     listened: Instant,
     /// Whether the voice program made any sound the last time.
@@ -641,7 +660,7 @@ impl Engine {
             guarded: false,
             watched: false,
             ducking: ducking.sane(),
-            ducker: Ducker::default(),
+            duckers: BTreeMap::new(),
             duck: Duck::NONE,
             listened: Instant::now(),
             voice: false,
@@ -709,7 +728,7 @@ impl Engine {
                             program.set_effects(effects);
                             program.problem = None;
                             program.retry_at = None;
-                            refresh |= effects.audible() && !program.channel.boosted();
+                            refresh |= program.sound().audible() && !program.channel.boosted();
                             moved.insert(id);
                         }
                     }
@@ -784,15 +803,32 @@ impl Engine {
 
     /// Hears the voice programs and moves the volume of the quieter ones.
     fn listen(&mut self) {
-        let programs = self.mixers.iter().flat_map(|m| &m.programs);
-        let peak = programs.map(Program::voice).fold(0.0, f32::max);
-        self.voice = peak > 0.0;
+        // A voice can play on several devices.
+        let mut peaks: BTreeMap<&str, f32> = BTreeMap::new();
+        for program in self.mixers.iter().flat_map(|m| &m.programs).filter(|p| p.role == Some(Role::Voice)) {
+            let peak = peaks.entry(&program.id).or_default();
+            *peak = peak.max(program.voice());
+        }
+        self.voice = peaks.values().any(|peak| *peak > 0.0);
         let passed = self.listened.elapsed();
         self.listened = Instant::now();
         // One loud reading after a long wait is not a long sound.
         let passed = if self.voice { passed.min(LISTEN * 2) } else { passed };
-        let factor = self.ducker.tick(peak, passed, &self.ducking);
-        let duck = Duck { factor, depth: self.ducking.depth };
+        for id in peaks.keys().filter(|id| !self.duckers.contains_key(**id)).copied().collect::<Vec<_>>() {
+            self.duckers.insert(id.to_owned(), Ducker::default());
+        }
+        // The voice that asks for the most silence gets it. One that closed in
+        // the middle of a word fades out like any other.
+        let mut duck = Duck::NONE;
+        for (id, ducker) in &mut self.duckers {
+            let tuning = self.ducking.tuning(id);
+            let peak = peaks.get(id.as_str()).copied().unwrap_or(0.0);
+            duck.factor = duck.factor.min(ducker.tick(peak, passed, &self.ducking, &tuning));
+            duck.depth = duck.depth.min(tuning.least());
+        }
+        // The file knows the volume as ours only down to here.
+        duck.depth = duck.depth.min(duck.factor);
+        let factor = duck.factor;
         if factor == self.duck.factor {
             self.duck = duck;
             return;
@@ -958,11 +994,13 @@ impl Engine {
                 program.ours = true;
             }
             program.role = self.ducking.role(id);
+            program.strength = self.ducking.strength(id);
+            program.lift_db = self.ducking.lift(id);
             program.set_duck(self.duck);
             if shown {
                 program.effects = self.effects.get(id).copied().unwrap_or_default();
             }
-            let other = (program.channel.volume() > 1.0 || program.effects.audible())
+            let other = (program.channel.volume() > 1.0 || program.sound().audible())
                 .then(|| other_program(id, own, &by_program, &self.parents))
                 .flatten();
             if program.blocked && other.is_none() {
@@ -1121,6 +1159,14 @@ mod tests {
             muted: false,
             active: true,
         }
+    }
+
+    #[test]
+    fn a_program_follows_the_voices_by_its_strength() {
+        let duck = Duck { factor: 0.25, depth: 0.0625 };
+        assert_eq!(duck.by(1.0), duck);
+        assert_eq!(duck.by(0.5), Duck { factor: 0.5, depth: 0.25 });
+        assert_eq!(duck.by(0.0), Duck::NONE);
     }
 
     #[test]

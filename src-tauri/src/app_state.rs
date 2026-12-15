@@ -167,7 +167,7 @@ impl AppState {
                 .keys()
                 .map(|id| (id.clone(), program_name(Path::new(id))))
                 .collect(),
-            ducking: settings.ducking,
+            ducking: settings.ducking.sane(),
             color: settings.color,
             drawn_color: MAIN_COLOR,
             skin: Skin::new(settings.color),

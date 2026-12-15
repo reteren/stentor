@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { setDucking, type Ducking, type Program, type Role } from './api'
+  import { setDucking, type Ducking, type Program, type Role, type VoiceTuning } from './api'
+  import Knob from './skin/Knob.svelte'
 
   interface Props {
     ducking: Ducking
@@ -9,11 +10,10 @@
   }
   let { ducking, names, programs }: Props = $props()
 
-  type Value = 'threshold_db' | 'depth' | 'down_ms' | 'back_ms'
+  type Value = 'threshold_db' | 'down_ms' | 'back_ms'
 
   const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
   const SLIDERS: [Value, string, number, number, number, (value: number) => string][] = [
-    ['depth', 'Volume left', 0.05, 1, 0.05, (value) => `${Math.round(value * 100)} %`],
     ['threshold_db', 'Counts as talking from', -60, -10, 1, (value) => `${value} dB`],
     ['down_ms', 'Gets quieter in', 100, 2000, 100, seconds],
     ['back_ms', 'Comes back in', 100, 5000, 100, seconds],
@@ -37,6 +37,33 @@
   async function drop(which: Value, value: number) {
     await setDucking({ ...ducking, [which]: value })
     held = null
+  }
+
+  const percent = (value: number) => `${Math.round(value * 100)}%`
+  const FLAT: VoiceTuning = { quiet: 0.7, loud: 0.7, lift_db: 0 }
+
+  /** Knobs turn many times a second: kept here, saved when the hand rests. */
+  let tuned = $state<Ducking | null>(null)
+  let rest: ReturnType<typeof setTimeout> | undefined
+  const shown = $derived(tuned ?? ducking)
+
+  function tune(next: Ducking) {
+    tuned = next
+    setDucking(next, false)
+    clearTimeout(rest)
+    rest = setTimeout(async () => {
+      await setDucking(next)
+      if (tuned === next) tuned = null
+    }, 400)
+  }
+
+  function setVoice(id: string, change: Partial<VoiceTuning>) {
+    const voice = { ...FLAT, ...shown.voices[id], ...change }
+    tune({ ...shown, voices: { ...shown.voices, [id]: voice } })
+  }
+
+  function setStrength(id: string, strength: number) {
+    tune({ ...shown, strengths: { ...shown.strengths, [id]: strength } })
   }
 
   function setRole(id: string, role: string) {
@@ -73,6 +100,19 @@
             <option value="quieter">Quieter</option>
           </select>
         </li>
+        {#if ducking.roles[program.id] === 'voice'}
+          {@const voice = { ...FLAT, ...shown.voices[program.id] }}
+          <li class="knobs">
+            <Knob label="QUIET" size={40} frames={64} value={voice.quiet} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(quiet) => setVoice(program.id, { quiet })} />
+            <Knob label="LOUD" size={40} frames={64} value={voice.loud} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(loud) => setVoice(program.id, { loud })} />
+            <Knob label="LIFT DB" size={40} frames={64} value={voice.lift_db} min={0} max={18} step={1} ends={['0', '18']} text={(v) => (v ? `+${v}` : 'OFF')} change={(lift_db) => setVoice(program.id, { lift_db })} />
+          </li>
+          <li class="hint">Quiet and loud: how much this voice lowers the others. Lift: its own quiet words get louder.</li>
+        {:else if ducking.roles[program.id] === 'quieter'}
+          <li class="knobs">
+            <Knob label="STRENGTH" size={40} frames={64} value={shown.strengths[program.id] ?? 1} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(strength) => setStrength(program.id, strength)} />
+          </li>
+        {/if}
       {:else}
         <li>No program has played a sound yet.</li>
       {/each}
@@ -147,6 +187,20 @@
 
   select:hover {
     border-color: var(--text);
+  }
+
+  li.knobs {
+    height: auto;
+    justify-content: space-around;
+    padding: 6px 0 10px;
+  }
+
+  li.hint {
+    height: auto;
+    margin: -4px 0 12px;
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--soft);
   }
 
   .slider {

@@ -13,11 +13,11 @@
     change: (value: number) => void
     /** Frames of the knob strip; 0 draws a stand-in until the bitmap exists. */
     frames?: number
+    /** Skin pixels of one frame. Small ones fit the settings. */
+    size?: number
   }
-  let { label, value, min, max, step, ends, text, change, frames = 0 }: Props = $props()
+  let { label, value, min, max, step, ends, text, change, frames = 0, size = 80 }: Props = $props()
 
-  /** Skin pixels of one frame. */
-  const SIZE = 80
   const SWEEP = 270
 
   const part = $derived((value - min) / (max - min))
@@ -58,7 +58,7 @@
   }
 </script>
 
-<div class="knob" style:--size={px(SIZE)}>
+<div class="knob" class:small={size < 60} style:--size={px(size)}>
   <span class="label">{label}</span>
   <div
     class="dial"
@@ -156,6 +156,17 @@
     font-size: 16px;
     line-height: 16px;
     color: var(--skin-soft);
+  }
+
+  .small,
+  .small .ends,
+  .small .ends b {
+    font-size: 13px;
+    line-height: 14px;
+  }
+
+  .small .ends {
+    width: calc(var(--size) + 28px);
   }
 
   .ends b {

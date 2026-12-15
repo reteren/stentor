@@ -6,8 +6,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use stentor_core::{
-    Band, DelayWatch, EffectChain, Effects, GainRamp, LeakGuard, Limiter, Phase, PlayQueue, SoftClip,
-    VolumeSwitch, BANDS, BOOST_SESSION_VOLUME,
+    Band, DelayWatch, EffectChain, Effects, GainRamp, LeakGuard, Limiter, Phase, PlayQueue, QuietLift,
+    SoftClip, VolumeSwitch, BANDS, BOOST_SESSION_VOLUME,
 };
 use wasapi::{
     AudioCaptureClient, AudioClient, AudioRenderClient, DeviceEnumerator, Direction, Handle, SampleType,
@@ -75,7 +75,7 @@ pub enum Supervision {
 
 /// [`Effects`] for the audio thread, which may not wait for a lock. Values of
 /// two changes can mix for one packet; nobody hears that.
-struct SharedEffects([AtomicU32; BANDS * 2 + 3]);
+struct SharedEffects([AtomicU32; BANDS * 2 + 4]);
 
 impl SharedEffects {
     fn new(effects: &Effects) -> Self {
@@ -86,7 +86,7 @@ impl SharedEffects {
 
     fn set(&self, effects: &Effects) {
         let bands = effects.bands.iter().flat_map(|b| [b.freq, b.gain]);
-        let rest = [effects.balance, effects.pitch, f32::from(u8::from(effects.on))];
+        let rest = [effects.balance, effects.pitch, f32::from(u8::from(effects.on)), effects.lift_db];
         for (slot, value) in self.0.iter().zip(bands.chain(rest)) {
             slot.store(value.to_bits(), Relaxed);
         }
@@ -99,6 +99,7 @@ impl SharedEffects {
             balance: at(BANDS * 2),
             pitch: at(BANDS * 2 + 1),
             on: at(BANDS * 2 + 2) != 0.0,
+            lift_db: at(BANDS * 2 + 3),
         }
     }
 }
@@ -135,6 +136,7 @@ const ATTENUATE_AFTER: u64 = START_LEAD + 10 * TICKS_PER_MS;
 /// Everything between a captured packet and the queue.
 struct Chain {
     guard: LeakGuard,
+    lift: QuietLift,
     ramp: GainRamp,
     effects: EffectChain,
     limiter: Limiter,
@@ -166,8 +168,10 @@ impl Chain {
             shared.leaks.fetch_add(1, Relaxed);
         }
         let gain = f32::from_bits(shared.gain_bits.load(Relaxed));
-        self.ramp.process(block, gain);
         let effects = shared.effects.get();
+        // Before the fader: what is quiet must not depend on it.
+        self.lift.process(block, effects.lift_db);
+        self.ramp.process(block, gain);
         self.effects.process(block, &effects);
         knee(gain * BOOST_SESSION_VOLUME * effects.lift()).process(block);
         self.limiter.process(block);
@@ -504,6 +508,7 @@ impl Streams {
         let _ = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) };
         let mut chain = Chain {
             guard: LeakGuard::new(RATE, BOOST_SESSION_VOLUME),
+            lift: QuietLift::new(RATE, BOOST_SESSION_VOLUME),
             ramp: GainRamp::new(RATE),
             effects: EffectChain::new(RATE, &shared.effects.get()),
             limiter: Limiter::new(RATE, CEILING),
@@ -629,7 +634,8 @@ mod tests {
 
     #[test]
     fn effects_reach_the_audio_thread_unchanged() {
-        let mut effects = Effects { on: false, balance: -0.3, pitch: 5.0, ..Effects::default() };
+        let mut effects =
+            Effects { on: false, balance: -0.3, pitch: 5.0, lift_db: 9.0, ..Effects::default() };
         effects.bands[4] = Band { freq: 3100.0, gain: -7.5 };
         assert_eq!(SharedEffects::new(&effects).get(), effects);
     }
