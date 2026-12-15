@@ -17,6 +17,25 @@ export interface Program {
   level: number
   active: boolean
   problem: string | null
+  effects: Effects
+}
+
+/** One point of the equalizer. */
+export interface Band {
+  /** Hz */
+  freq: number
+  /** dB */
+  gain: number
+}
+
+export interface Effects {
+  /** The switch of the equalizer. */
+  on: boolean
+  bands: Band[]
+  /** -1 left .. 1 right */
+  balance: number
+  /** Semitones */
+  pitch: number
 }
 
 export interface View {
@@ -108,7 +127,6 @@ export async function watchMeters(show: (meters: Meter[]) => void): Promise<void
 }
 
 const win = () => getCurrentWindow()
-export const minimizeWindow = () => win().minimize()
 export const toggleMaximized = () => win().toggleMaximize()
 /** Closing only hides the mixer; Stentor stays in the tray. */
 export const closeWindow = () => win().close()
@@ -128,6 +146,10 @@ export const renameTheme = (name: string) => invoke('rename_theme', { name })
 export const deleteTheme = () => invoke('delete_theme')
 
 export const setVolume = (program: string, volume: number) => invoke('set_volume', { program, volume })
+export const setEffects = (program: string, effects: Effects, last: boolean) =>
+  invoke('set_effects', { program, effects, last })
+/** dB at `points` frequencies from 20 Hz to 20 kHz, evenly spaced on the log scale. */
+export const eqCurve = (effects: Effects, points: number) => invoke<number[]>('eq_curve', { effects, points })
 export const setMuted = (program: string, muted: boolean) => invoke('set_muted', { program, muted })
 export const getMaster = (device: string | null) => invoke<Master | null>('get_master', { device })
 export const setMaster = (device: string | null, volume: number, muted: boolean) =>

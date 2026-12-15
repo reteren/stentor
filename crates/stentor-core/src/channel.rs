@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crate::{plan_volume, BOOST_SESSION_VOLUME, MAX_VOLUME};
+use crate::{BOOST_SESSION_VOLUME, MAX_VOLUME};
 
 /// How long the boost outlives the volume that needed it. Without the delay a
 /// slider near 100 % would switch the boost on and off all the time.
@@ -26,13 +26,16 @@ pub struct Channel {
     volume: f32,
     muted: bool,
     boosted: bool,
+    /// Equalizer, balance or pitch change the sound, which takes the same way
+    /// as a boost at any volume.
+    effects: bool,
     /// When the volume first fell to 100 % or less during the boost.
     low_since: Option<Instant>,
 }
 
 impl Channel {
     pub fn new(volume: f32, muted: bool) -> Self {
-        Self { volume, muted, boosted: false, low_since: None }
+        Self { volume, muted, boosted: false, effects: false, low_since: None }
     }
 
     pub fn volume(&self) -> f32 {
@@ -58,6 +61,15 @@ impl Channel {
         self.muted = muted;
     }
 
+    pub fn set_effects(&mut self, effects: bool) {
+        self.effects = effects;
+    }
+
+    /// Whether Windows alone cannot do what is asked.
+    pub fn needs_boost(&self) -> bool {
+        self.volume > 1.0 || self.effects
+    }
+
     /// The engine reports whether the boost runs.
     pub fn set_boosted(&mut self, boosted: bool) {
         self.boosted = boosted;
@@ -71,13 +83,14 @@ impl Channel {
             if ducked {
                 return Step::Sessions(self.volume);
             }
-            return match plan_volume(self.volume, 1.0).boost_gain {
-                // Nothing to capture from a muted program.
-                Some(gain) if !self.muted => Step::StartBoost(gain),
-                _ => Step::Sessions(self.volume.min(1.0)),
+            // Nothing to capture from a muted program.
+            return if self.needs_boost() && !self.muted {
+                Step::StartBoost(self.volume / BOOST_SESSION_VOLUME)
+            } else {
+                Step::Sessions(self.volume.min(1.0))
             };
         }
-        if self.volume > 1.0 {
+        if self.needs_boost() {
             self.low_since = None;
         } else if now.duration_since(*self.low_since.get_or_insert(now)) >= BOOST_LINGER && !ducked {
             return Step::StopBoost(self.volume);
@@ -151,6 +164,19 @@ mod tests {
         channel.next(at(0), true);
         assert_eq!(channel.next(at(5000), true), Step::Gain(0.8 / BOOST_SESSION_VOLUME));
         assert_eq!(channel.next(at(5000), false), Step::StopBoost(0.8));
+    }
+
+    #[test]
+    fn effects_need_the_boost_at_any_volume() {
+        let mut channel = Channel::new(0.4, false);
+        channel.set_effects(true);
+        assert_eq!(channel.next(at(0), false), Step::StartBoost(0.4 / BOOST_SESSION_VOLUME));
+        channel.set_boosted(true);
+        channel.next(at(0), false);
+        assert_eq!(channel.next(at(5000), false), Step::Gain(0.4 / BOOST_SESSION_VOLUME));
+        channel.set_effects(false);
+        channel.next(at(6000), false);
+        assert_eq!(channel.next(at(7000), false), Step::StopBoost(0.4));
     }
 
     #[test]

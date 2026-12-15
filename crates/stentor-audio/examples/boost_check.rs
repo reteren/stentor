@@ -76,7 +76,14 @@ fn main() -> Res {
     // The child shares the exe with this process, so Windows gave it our 1 %.
     set_session_state(&session.device_id, &session.instance_id, 0.8, false)?;
     let recorder = Recorder::start(Source::Own)?;
-    let mut stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
+    let mut stream = BoostStream::start(
+        &session.device_id,
+        session.pid,
+        gain,
+        &stentor_core::Effects::default(),
+        None,
+        &mut recovery,
+    )?;
     sleep(Duration::from_millis(300));
     // Everything recorded while the original was still at full volume.
     let _ = heard(&recorder)?;
@@ -135,7 +142,14 @@ fn main() -> Res {
         format!("{state:?}, volume {volume}, {} entries left", recovery.entries().len()),
     );
 
-    let stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
+    let stream = BoostStream::start(
+        &session.device_id,
+        session.pid,
+        gain,
+        &stentor_core::Effects::default(),
+        None,
+        &mut recovery,
+    )?;
     sleep(Duration::from_millis(300));
     let during = session_of(&child)?.volume;
     stream.stop(&mut recovery)?;
@@ -146,7 +160,14 @@ fn main() -> Res {
         format!("{during} -> {after}"),
     );
 
-    let mut stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
+    let mut stream = BoostStream::start(
+        &session.device_id,
+        session.pid,
+        gain,
+        &stentor_core::Effects::default(),
+        None,
+        &mut recovery,
+    )?;
     sleep(Duration::from_millis(300));
     child.kill()?;
     child.wait()?;
@@ -169,7 +190,14 @@ fn main() -> Res {
     for _ in 0..10 {
         let mut recovery = Recovery::open(&path)?;
         recovery.restore_running()?;
-        let stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
+        let stream = BoostStream::start(
+            &session.device_id,
+            session.pid,
+            gain,
+            &stentor_core::Effects::default(),
+            None,
+            &mut recovery,
+        )?;
         sleep(Duration::from_millis(200));
         child.kill()?;
         child.wait()?;

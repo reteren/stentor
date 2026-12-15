@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use stentor_core::{Color, Ducking, KeyPress, Settings, ThemeColor};
+use stentor_core::{Color, Ducking, Effects, KeyPress, Settings, ThemeColor};
 use tauri::{ipc::Response, AppHandle, State};
 
 use crate::app_state::{AppState, SettingsView, View};
@@ -29,6 +29,32 @@ pub fn set_volume(state: State<AppState>, program: &str, volume: f32) {
 #[tauri::command]
 pub fn set_muted(state: State<AppState>, program: &str, muted: bool) {
     state.with_mixer(|m| m.set_muted(program, muted));
+}
+
+/// Equalizer, balance and pitch of one program. `last` is false while the user
+/// still drags.
+#[tauri::command]
+pub fn set_effects(app: AppHandle, state: State<AppState>, program: String, effects: Effects, last: bool) {
+    let effects = effects.sane();
+    state.with_mixer(|m| m.set_effects(&program, effects));
+    let change = |s: &mut Settings| {
+        if effects == Effects::default() {
+            s.effects.remove(&program);
+        } else {
+            s.effects.insert(program, effects);
+        }
+    };
+    if last {
+        state.change_settings(&app, change);
+    } else {
+        state.preview_settings(change);
+    }
+}
+
+/// The equalizer's curve in dB, evenly spaced from 20 Hz to 20 kHz.
+#[tauri::command]
+pub fn eq_curve(effects: Effects, points: usize) -> Vec<f32> {
+    effects.sane().curve(48_000, points.min(2000))
 }
 
 /// Until the mixer is closed. `None` follows the Windows default.

@@ -31,7 +31,14 @@ fn main() -> Res {
     let gain = plan_volume(percent.parse::<f32>()? / 100.0, 1.0).boost_gain.ok_or("needs more than 100 %")?;
     let session = list_sessions(None)?.into_iter().find(|s| s.pid == pid).ok_or("no audio session")?;
 
-    let mut stream = BoostStream::start(&session.device_id, pid, gain, None, &mut recovery)?;
+    let mut stream = BoostStream::start(
+        &session.device_id,
+        pid,
+        gain,
+        &stentor_core::Effects::default(),
+        None,
+        &mut recovery,
+    )?;
     println!("boosting {}, press Enter to stop", session.exe.display());
 
     let (enter_tx, enter_rx) = mpsc::channel();

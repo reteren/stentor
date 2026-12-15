@@ -59,6 +59,15 @@ impl Recovery {
         self.replace(entries)
     }
 
+    /// The fader moved while these sessions are boosted.
+    pub(crate) fn move_volumes(&mut self, instance_ids: &[String], volume: f32) -> Result<(), AudioError> {
+        let mut entries = self.entries.clone();
+        for entry in entries.iter_mut().filter(|e| instance_ids.contains(&e.instance_id)) {
+            entry.volume = volume;
+        }
+        self.replace(entries)
+    }
+
     /// Drops the entry once its volume is given back.
     pub fn forget(&mut self, instance_id: &str) -> Result<(), AudioError> {
         let entries = self.entries.iter().filter(|e| e.instance_id != instance_id).cloned().collect();

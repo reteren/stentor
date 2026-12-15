@@ -5,7 +5,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use stentor_core::{Ballistics, Channel, Ducker, Ducking, MeterReading, Role, Step, BOOST_SESSION_VOLUME};
+use stentor_core::{
+    Ballistics, Channel, Ducker, Ducking, Effects, MeterReading, Role, Step, BOOST_SESSION_VOLUME,
+};
 use wasapi::{DeviceEnumerator, Direction};
 
 use crate::close_guard::CloseGuard;
@@ -56,6 +58,7 @@ pub struct ProgramState {
     pub active: bool,
     /// Why it cannot go above 100 %, if it cannot.
     pub problem: Option<String>,
+    pub effects: Effects,
 }
 
 /// Level meter of one program, as positions in 0..=1 on a dB scale.
@@ -94,6 +97,7 @@ pub enum MixerEvent {
 enum Command {
     Volume(String, f32),
     Muted(String, bool),
+    Effects(String, Effects),
     Device(Option<String>),
     Watched(bool),
     Ducking(Ducking),
@@ -113,6 +117,7 @@ impl Mixer {
         recovery_file: &Path,
         device: Option<String>,
         boosts: BTreeMap<String, f32>,
+        effects: BTreeMap<String, Effects>,
         ducking: Ducking,
         events: impl Fn(MixerEvent) + Send + 'static,
     ) -> Result<Self, AudioError> {
@@ -120,7 +125,7 @@ impl Mixer {
         let (commands, received) = mpsc::channel();
         let thread = std::thread::Builder::new().name("stentor-mixer".into()).spawn(move || {
             if wasapi::initialize_mta().is_ok() {
-                Engine::new(recovery, device, boosts, ducking, Box::new(events)).run(&received);
+                Engine::new(recovery, device, boosts, effects, ducking, Box::new(events)).run(&received);
             }
         })?;
         Ok(Self { commands, thread: Some(thread) })
@@ -132,6 +137,11 @@ impl Mixer {
 
     pub fn set_muted(&self, program: &str, muted: bool) {
         self.send(Command::Muted(program.to_owned(), muted));
+    }
+
+    /// Equalizer, balance and pitch of one program.
+    pub fn set_effects(&self, program: &str, effects: Effects) {
+        self.send(Command::Effects(program.to_owned(), effects));
     }
 
     /// `None` follows the Windows default.
@@ -284,6 +294,10 @@ struct Program {
     released: bool,
     sessions: Vec<Live>,
     streams: Vec<BoostStream>,
+    effects: Effects,
+    /// Another program plays from inside this one, so its sound cannot be
+    /// captured alone.
+    blocked: bool,
     problem: Option<String>,
     retry_at: Option<Instant>,
     meter: Ballistics,
@@ -301,6 +315,8 @@ impl Program {
             released: false,
             sessions: Vec::new(),
             streams: Vec::new(),
+            effects: Effects::default(),
+            blocked: false,
             problem: None,
             retry_at: None,
             meter: Ballistics::default(),
@@ -318,6 +334,16 @@ impl Program {
         } else {
             self.duck
         }
+    }
+
+    fn set_effects(&mut self, effects: Effects) {
+        self.effects = effects;
+        self.channel.set_effects(effects.audible() && !self.blocked);
+    }
+
+    /// Volume of the Windows sessions when nothing is captured.
+    fn plain_volume(&self) -> f32 {
+        self.channel.volume().min(1.0)
     }
 
     /// Loudest sound of a voice program that can be heard.
@@ -383,13 +409,13 @@ impl Program {
         match self.channel.next(now, duck.factor < 1.0) {
             Step::Sessions(volume) => self.set_sessions(volume, recovery),
             Step::StartBoost(_) if self.retry_at.is_some_and(|at| now < at) => {
-                self.set_sessions(1.0, recovery)
+                self.set_sessions(self.plain_volume(), recovery)
             }
             Step::StartBoost(gain) => {
                 self.start_streams(device, gain, parents, recovery);
                 if self.streams.is_empty() {
                     self.retry_at = Some(now + RETRY_AFTER);
-                    self.set_sessions(1.0, recovery);
+                    self.set_sessions(self.plain_volume(), recovery);
                 } else {
                     self.retry_at = None;
                     self.channel.set_boosted(true);
@@ -399,6 +425,7 @@ impl Program {
                 let gain = gain * duck.factor;
                 for stream in &self.streams {
                     stream.set_gain(gain);
+                    stream.set_effects(&self.effects);
                 }
                 self.start_streams(device, gain, parents, recovery);
             }
@@ -431,15 +458,16 @@ impl Program {
             self.streams.drain(..).partition(|s| roots.contains(&s.root_pid()));
         self.streams = kept;
         for stream in replaced {
-            let _ = stream.stop_at(Some(1.0), recovery);
+            let _ = stream.stop_at(Some(self.plain_volume()), recovery);
         }
         for root in roots {
             if self.streams.iter().any(|s| s.root_pid() == root) {
                 continue;
             }
-            // After a boost the program should be as loud as Windows allows,
-            // not at the volume it had long ago.
-            match BoostStream::start(device, root, gain, Some(1.0), recovery) {
+            // Afterwards the program should be as loud as the fader says, or as
+            // Windows allows, not at the volume it had long ago.
+            let restore = Some(self.plain_volume());
+            match BoostStream::start(device, root, gain, &self.effects, restore, recovery) {
                 Ok(stream) => {
                     for live in &mut self.sessions {
                         if stream.sessions().contains(&live.info.instance_id) {
@@ -449,7 +477,7 @@ impl Program {
                     self.streams.push(stream);
                 }
                 Err(AudioError::Muted | AudioError::SessionNotFound(_)) => {}
-                Err(e) => self.problem = Some(format!("Cannot boost: {e}")),
+                Err(e) => self.problem = Some(format!("cannot be boosted or changed: {e}")),
             }
         }
     }
@@ -501,6 +529,9 @@ impl Program {
         if !self.ours {
             if let Some(shown) = self.sessions.iter().find(|l| l.info.active).or(self.sessions.first()) {
                 self.channel = Channel::new(shown.base(), shown.info.muted);
+                // Effects need the sound itself, so the volume is ours too.
+                self.ours = self.effects.audible() && !self.blocked && !is_attenuated(shown.base());
+                self.set_effects(self.effects);
             }
             return;
         }
@@ -518,6 +549,9 @@ impl Program {
         if let Some(volume) = new_volume {
             self.end_boost(volume, recovery);
             self.channel.set_volume(volume);
+            // A program that keeps setting its own volume would otherwise be
+            // captured anew all the time.
+            self.retry_at = Some(Instant::now() + RETRY_AFTER);
         } else if self.streams.is_empty() && self.channel.boosted() {
             self.channel.set_boosted(false);
         }
@@ -532,6 +566,7 @@ impl Program {
             level: self.level(),
             active: self.sessions.iter().any(|s| s.info.active),
             problem: self.problem.clone(),
+            effects: self.effects,
         }
     }
 }
@@ -562,6 +597,7 @@ struct Engine {
     events: Box<dyn Fn(MixerEvent)>,
     chosen: Option<String>,
     boosts: BTreeMap<String, f32>,
+    effects: BTreeMap<String, Effects>,
     boosts_changed: Option<Instant>,
     guarded: bool,
     watched: bool,
@@ -591,6 +627,7 @@ impl Engine {
         recovery: Recovery,
         chosen: Option<String>,
         boosts: BTreeMap<String, f32>,
+        effects: BTreeMap<String, Effects>,
         ducking: Ducking,
         events: Box<dyn Fn(MixerEvent)>,
     ) -> Self {
@@ -599,6 +636,7 @@ impl Engine {
             events,
             chosen,
             boosts,
+            effects: effects.into_iter().map(|(id, e)| (id, e.sane())).collect(),
             boosts_changed: None,
             guarded: false,
             watched: false,
@@ -652,7 +690,7 @@ impl Engine {
                             program.problem = None;
                             program.retry_at = None;
                             // Starting a boost needs the checks of a full refresh.
-                            refresh |= program.channel.volume() > 1.0 && !program.channel.boosted();
+                            refresh |= program.channel.needs_boost() && !program.channel.boosted();
                             moved.insert(id);
                         }
                     }
@@ -660,7 +698,18 @@ impl Engine {
                         if let Some(program) = self.shown_program(&id) {
                             program.channel.set_muted(muted);
                             program.ours = true;
-                            refresh |= program.channel.volume() > 1.0 && !program.channel.boosted();
+                            refresh |= program.channel.needs_boost() && !program.channel.boosted();
+                            moved.insert(id);
+                        }
+                    }
+                    Command::Effects(id, effects) => {
+                        let effects = effects.sane();
+                        self.effects.insert(id.clone(), effects);
+                        if let Some(program) = self.shown_program(&id) {
+                            program.set_effects(effects);
+                            program.problem = None;
+                            program.retry_at = None;
+                            refresh |= effects.audible() && !program.channel.boosted();
                             moved.insert(id);
                         }
                     }
@@ -698,7 +747,7 @@ impl Engine {
     fn finish(mut self) {
         for program in self.mixers.iter_mut().flat_map(|m| &mut m.programs) {
             if !program.streams.is_empty() {
-                program.end_boost(program.channel.volume().min(1.0), &mut self.recovery);
+                program.end_boost(program.plain_volume(), &mut self.recovery);
             }
             for live in program.sessions.iter_mut().filter(|live| live.held.is_some()) {
                 live.place(live.base(), Duck::NONE, &mut self.recovery);
@@ -842,7 +891,7 @@ impl Engine {
             if self.refresh_device(&mut mixer).is_err() {
                 // The device is gone. Saved volumes wait in the recovery file.
                 for program in &mut mixer.programs {
-                    program.end_boost(1.0, &mut self.recovery);
+                    program.end_boost(program.plain_volume(), &mut self.recovery);
                 }
                 self.devices_read = None;
                 continue;
@@ -886,7 +935,7 @@ impl Engine {
 
         for program in &mut mixer.programs {
             if !by_program.iter().any(|(id, _)| *id == program.id) {
-                program.end_boost(1.0, &mut self.recovery);
+                program.end_boost(program.plain_volume(), &mut self.recovery);
             }
         }
         mixer.programs.retain(|p| by_program.iter().any(|(id, _)| *id == p.id));
@@ -910,17 +959,36 @@ impl Engine {
             }
             program.role = self.ducking.role(id);
             program.set_duck(self.duck);
-            if program.channel.volume() > 1.0 {
-                if let Some(other) = other_program(id, own, &by_program, &self.parents) {
-                    let other = self.name(other);
-                    program.end_boost(1.0, &mut self.recovery);
-                    program.channel.set_volume(1.0);
-                    program.problem =
-                        Some(format!("Cannot boost while {other} plays: it was started from here"));
-                }
+            if shown {
+                program.effects = self.effects.get(id).copied().unwrap_or_default();
             }
+            let other = (program.channel.volume() > 1.0 || program.effects.audible())
+                .then(|| other_program(id, own, &by_program, &self.parents))
+                .flatten();
+            if program.blocked && other.is_none() {
+                program.problem = None;
+            }
+            program.blocked = other.is_some();
+            program.set_effects(program.effects);
+            if let Some(other) = other {
+                let other = self.name(other);
+                let program = &mut mixer.programs[index];
+                if !program.streams.is_empty() {
+                    program.end_boost(program.plain_volume(), &mut self.recovery);
+                }
+                program.channel.set_volume(program.plain_volume());
+                program.problem = Some(format!(
+                    "cannot be boosted or changed while {other} plays: it was started from here"
+                ));
+            }
+            let program = &mut mixer.programs[index];
             program.update(own, &sessions, &self.parents, &mut self.recovery);
             program.apply(&mixer.id, &self.parents, &mut self.recovery);
+            let volume = program.plain_volume();
+            for stream in &mut program.streams {
+                // If the file cannot be written, the next refresh tries again.
+                let _ = stream.set_restore(volume, &mut self.recovery);
+            }
         }
         Ok(())
     }

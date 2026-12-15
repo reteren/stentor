@@ -4,12 +4,13 @@
   import { fly } from 'svelte/transition'
   import {
     closeWindow,
-    minimizeWindow,
     openSettings,
     selectDevice,
+    setEffects,
     watchMeters,
     watchSettings,
     watchView,
+    type Effects,
     type Meter,
     type Settings as AppSettings,
     type View,
@@ -19,7 +20,7 @@
   import Knob from './lib/skin/Knob.svelte'
   import MasterBay from './lib/skin/MasterBay.svelte'
   import SkinChannel from './lib/skin/SkinChannel.svelte'
-  import { DEFAULT_BANDS, nine, url, type Band } from './lib/skin/skin'
+  import { DEFAULT_BANDS, nine, url } from './lib/skin/skin'
 
   let view = $state<View | null>(null)
   let settings = $state<AppSettings>(window.startSettings)
@@ -44,21 +45,43 @@
   let chosen = $state<string | null>(null)
   const selected = $derived(programs.find((p) => p.id === chosen) ?? programs[0])
 
-  /**
-   * Effects per program. The sound engine does not have them yet (F1–F3):
-   * for now they are only kept while the window lives.
-   */
-  interface Effects {
-    on: boolean
-    bands: Band[]
-    balance: number
-    pitch: number
-  }
-  let effects = $state<Record<string, Effects>>({})
-  const fresh = (): Effects => ({ on: true, bands: DEFAULT_BANDS.map((b) => ({ ...b })), balance: 0, pitch: 0 })
-  const fx = $derived(selected ? (effects[selected.id] ?? fresh()) : fresh())
+  const FLAT: Effects = { on: true, bands: DEFAULT_BANDS, balance: 0, pitch: 0 }
+  /** The hand has priority: while it moves, effects from the engine are old. */
+  let held = $state<{ id: string; effects: Effects } | null>(null)
+  let settle: ReturnType<typeof setTimeout> | undefined
+  let frame = 0
+  const fx = $derived(held && held.id === selected?.id ? held.effects : (selected?.effects ?? FLAT))
+
   function change(next: Partial<Effects>) {
-    if (selected) effects[selected.id] = { ...fx, ...next }
+    if (!selected) return
+    held = { id: selected.id, effects: { ...fx, ...next } }
+    clearTimeout(settle)
+    settle = setTimeout(keep, 400)
+    // One message per frame is enough.
+    frame ||= requestAnimationFrame(() => {
+      frame = 0
+      if (held) setEffects(held.id, held.effects, false)
+    })
+  }
+
+  /** The hand rests: saved now, and the engine's word counts again. */
+  async function keep() {
+    const last = held
+    if (!last) return
+    await setEffects(last.id, last.effects, true)
+    setTimeout(() => {
+      if (held === last) held = null
+    }, 200)
+  }
+
+  /** Another program: what was just changed on the last one must not get lost. */
+  function choose(id: string) {
+    if (held && held.id !== id) {
+      clearTimeout(settle)
+      setEffects(held.id, held.effects, true)
+      held = null
+    }
+    chosen = id
   }
 
   /** Blood on the iron: stain, where it sits, its size. Under the panels. */
@@ -156,9 +179,6 @@
           />
         </svg>
       </button>
-      <button type="button" class="title-button" aria-label="Minimize" title="Minimize" style:background-image={url('title-button')} onclick={minimizeWindow}>
-        <svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 6h6v1h-6z" /></svg>
-      </button>
       <button type="button" class="title-button" aria-label="Hide to tray" title="Hide to tray" style:background-image={url('title-button')} onclick={closeWindow}>
         <svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
           <path d="M1 1h1v1h1v1h2v-1h1v-1h1v1h-1v1h-1v2h1v1h1v1h-1v-1h-1v-1h-2v1h-1v1h-1v-1h1v-1h1v-2h-1v-1h-1z" />
@@ -191,7 +211,7 @@
             {program}
             meter={meters[program.id]}
             selected={program.id === selected?.id}
-            select={() => (chosen = program.id)}
+            select={() => choose(program.id)}
           />
         </div>
       {/each}
@@ -233,8 +253,7 @@
     <div class="eq-bay" style={nine('fx-bay', 'fx-bay')}>
       <Equalizer
         name={(selected?.name ?? 'NO PROGRAM').toUpperCase()}
-        on={fx.on}
-        bands={fx.bands}
+        effects={fx}
         setOn={(on) => change({ on })}
         setBand={(i, band) => change({ bands: fx.bands.map((b, j) => (j === i ? band : b)) })}
         reset={() => change({ bands: DEFAULT_BANDS.map((b) => ({ ...b })) })}

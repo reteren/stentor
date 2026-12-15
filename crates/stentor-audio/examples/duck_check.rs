@@ -127,7 +127,7 @@ fn main() -> Res {
         ..Ducking::default()
     };
     let guarded = Arc::new(Mutex::new(Vec::new()));
-    let mut mixer = Mixer::start(&file, None, BTreeMap::new(), ducking.clone(), {
+    let mut mixer = Mixer::start(&file, None, BTreeMap::new(), BTreeMap::new(), ducking.clone(), {
         let guarded = guarded.clone();
         move |event| {
             if let MixerEvent::NeedsGuard(on) = event {

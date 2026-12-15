@@ -114,7 +114,14 @@ fn main() -> Res {
     let mut child = common::spawn_player()?;
     let session = session_of(&child)?;
     let gain = plan_volume(2.0, 1.0).boost_gain.unwrap();
-    let mut stream = BoostStream::start(&session.device_id, session.pid, gain, None, &mut recovery)?;
+    let mut stream = BoostStream::start(
+        &session.device_id,
+        session.pid,
+        gain,
+        &stentor_core::Effects::default(),
+        None,
+        &mut recovery,
+    )?;
     if session_of(&child)?.volume != BOOST_SESSION_VOLUME {
         return Err("the child is not attenuated".into());
     }

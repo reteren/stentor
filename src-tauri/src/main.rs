@@ -54,6 +54,8 @@ fn main() {
             commands::set_master,
             commands::set_volume,
             commands::set_muted,
+            commands::set_effects,
+            commands::eq_curve,
             commands::select_device,
             commands::program_icon,
             commands::get_settings,
@@ -79,6 +81,7 @@ fn main() {
                 &recovery_file,
                 settings.device,
                 settings.boosts,
+                settings.effects,
                 settings.ducking,
                 move |event| {
                     handle.state::<AppState>().on_mixer_event(&handle, event);

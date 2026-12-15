@@ -6,7 +6,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use stentor_core::{
-    DelayWatch, GainRamp, LeakGuard, Limiter, Phase, PlayQueue, SoftClip, VolumeSwitch, BOOST_SESSION_VOLUME,
+    Band, DelayWatch, EffectChain, Effects, GainRamp, LeakGuard, Limiter, Phase, PlayQueue, SoftClip,
+    VolumeSwitch, BANDS, BOOST_SESSION_VOLUME,
 };
 use wasapi::{
     AudioCaptureClient, AudioClient, AudioRenderClient, DeviceEnumerator, Direction, Handle, SampleType,
@@ -33,6 +34,9 @@ const CEILING: f32 = 0.98;
 /// Peaks above this are rounded off, so loud music keeps more of the boost
 /// (D-025).
 const KNEE: f32 = 0.6;
+/// From this loudness on the knee is fully used. Sound that is not made louder
+/// keeps its peaks: an equalizer must not change what it does not touch.
+const KNEE_FROM: f32 = 1.2;
 /// 10 ms.
 const PERIOD: usize = RATE as usize / 100;
 /// More than 40 ms waiting is only delay.
@@ -69,9 +73,40 @@ pub enum Supervision {
     ChangedOutside,
 }
 
+/// [`Effects`] for the audio thread, which may not wait for a lock. Values of
+/// two changes can mix for one packet; nobody hears that.
+struct SharedEffects([AtomicU32; BANDS * 2 + 3]);
+
+impl SharedEffects {
+    fn new(effects: &Effects) -> Self {
+        let shared = Self(Default::default());
+        shared.set(effects);
+        shared
+    }
+
+    fn set(&self, effects: &Effects) {
+        let bands = effects.bands.iter().flat_map(|b| [b.freq, b.gain]);
+        let rest = [effects.balance, effects.pitch, f32::from(u8::from(effects.on))];
+        for (slot, value) in self.0.iter().zip(bands.chain(rest)) {
+            slot.store(value.to_bits(), Relaxed);
+        }
+    }
+
+    fn get(&self) -> Effects {
+        let at = |i: usize| f32::from_bits(self.0[i].load(Relaxed));
+        Effects {
+            bands: std::array::from_fn(|i| Band { freq: at(i * 2), gain: at(i * 2 + 1) }),
+            balance: at(BANDS * 2),
+            pitch: at(BANDS * 2 + 1),
+            on: at(BANDS * 2 + 2) != 0.0,
+        }
+    }
+}
+
 struct Shared {
     stop: AtomicBool,
     gain_bits: AtomicU32,
+    effects: SharedEffects,
     underruns: AtomicU64,
     leaks: AtomicU64,
     queued: AtomicU32,
@@ -101,7 +136,7 @@ const ATTENUATE_AFTER: u64 = START_LEAD + 10 * TICKS_PER_MS;
 struct Chain {
     guard: LeakGuard,
     ramp: GainRamp,
-    soft_clip: SoftClip,
+    effects: EffectChain,
     limiter: Limiter,
     delay: DelayWatch,
     switch: VolumeSwitch,
@@ -130,8 +165,11 @@ impl Chain {
         if self.guard.process(block) {
             shared.leaks.fetch_add(1, Relaxed);
         }
-        self.ramp.process(block, f32::from_bits(shared.gain_bits.load(Relaxed)));
-        self.soft_clip.process(block);
+        let gain = f32::from_bits(shared.gain_bits.load(Relaxed));
+        self.ramp.process(block, gain);
+        let effects = shared.effects.get();
+        self.effects.process(block, &effects);
+        knee(gain * BOOST_SESSION_VOLUME * effects.lift()).process(block);
         self.limiter.process(block);
         let surplus = self.delay.observe(queue.frames() + padding);
         queue.push(block);
@@ -145,6 +183,13 @@ impl Chain {
             self.delay.set_needed(PERIOD);
         }
     }
+}
+
+/// Rounds off more the louder the sound was made.
+fn knee(loudness: f32) -> SoftClip {
+    let part = ((loudness - 1.0) / (KNEE_FROM - 1.0)).clamp(0.0, 1.0);
+    let flat = CEILING - 0.01;
+    SoftClip::new(flat + (KNEE - flat) * part, CEILING)
 }
 
 /// Longest wait for the first real sound from a new capture stream. A program
@@ -185,6 +230,7 @@ impl BoostStream {
         device_id: &str,
         root_pid: u32,
         boost_gain: f32,
+        effects: &Effects,
         restore: Option<f32>,
         recovery: &mut Recovery,
     ) -> Result<Self, AudioError> {
@@ -206,6 +252,7 @@ impl BoostStream {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             gain_bits: AtomicU32::new(boost_gain.to_bits()),
+            effects: SharedEffects::new(effects),
             underruns: AtomicU64::new(0),
             leaks: AtomicU64::new(0),
             queued: AtomicU32::new(0),
@@ -304,6 +351,23 @@ impl BoostStream {
 
     pub fn set_gain(&self, boost_gain: f32) {
         self.shared.gain_bits.store(boost_gain.to_bits(), Relaxed);
+    }
+
+    pub fn set_effects(&self, effects: &Effects) {
+        self.shared.effects.set(effects);
+    }
+
+    /// The fader moved: from now on the sessions get this volume back.
+    pub(crate) fn set_restore(&mut self, volume: f32, recovery: &mut Recovery) -> Result<(), AudioError> {
+        if self.restore == Some(volume) {
+            return Ok(());
+        }
+        recovery.move_volumes(&self.sessions, volume)?;
+        for guard in &self.close_guards {
+            guard.update(volume, None);
+        }
+        self.restore = Some(volume);
+        Ok(())
     }
 
     pub fn stats(&self) -> BoostStats {
@@ -441,7 +505,7 @@ impl Streams {
         let mut chain = Chain {
             guard: LeakGuard::new(RATE, BOOST_SESSION_VOLUME),
             ramp: GainRamp::new(RATE),
-            soft_clip: SoftClip::new(KNEE, CEILING),
+            effects: EffectChain::new(RATE, &shared.effects.get()),
             limiter: Limiter::new(RATE, CEILING),
             delay: DelayWatch::new(START_RESERVE, 100),
             switch: VolumeSwitch::new(BOOST_SESSION_VOLUME),
@@ -561,6 +625,24 @@ mod tests {
             volume,
             ducked_to: None,
         }
+    }
+
+    #[test]
+    fn effects_reach_the_audio_thread_unchanged() {
+        let mut effects = Effects { on: false, balance: -0.3, pitch: 5.0, ..Effects::default() };
+        effects.bands[4] = Band { freq: 3100.0, gain: -7.5 };
+        assert_eq!(SharedEffects::new(&effects).get(), effects);
+    }
+
+    #[test]
+    fn only_louder_sound_is_rounded_off() {
+        let peak = |loudness| {
+            let mut one = [0.95];
+            knee(loudness).process(&mut one);
+            one[0]
+        };
+        assert_eq!(peak(1.0), 0.95);
+        assert!(peak(2.0) < 0.9);
     }
 
     #[test]

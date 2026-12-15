@@ -1,18 +1,21 @@
 <script lang="ts">
   import EqBand from './EqBand.svelte'
-  import { nine, PIXEL, px, type Band } from './skin'
+  import { eqCurve, type Band, type Effects } from '../api'
+  import { nine, PIXEL, px } from './skin'
 
   interface Props {
     /** The program it acts on. */
     name: string
-    on: boolean
-    bands: Band[]
+    effects: Effects
     setOn: (on: boolean) => void
     setBand: (index: number, band: Band) => void
     /** Every band back to where it started. */
     reset: () => void
   }
-  let { name, on, bands, setOn, setBand, reset: resetAll }: Props = $props()
+  let { name, effects, setOn, setBand, reset: resetAll }: Props = $props()
+
+  const on = $derived(effects.on)
+  const bands = $derived(effects.bands)
 
   /** Skin pixels of the wave area. */
   const W = 150
@@ -33,13 +36,16 @@
   let held = $state<number | null>(null)
   let hover = $state<number | null>(null)
 
-  /** Display only: each band a bell one octave wide, summed in dB. The engine will send the real curve. */
-  function response(freq: number): number {
-    return bands.reduce((sum, band) => {
-      const octaves = Math.log2(freq / band.freq)
-      return sum + band.gain * Math.exp(-(octaves * octaves) / 0.5)
-    }, 0)
-  }
+  /** What the filters really do, in dB for every column. Shown dimmed while switched off. */
+  let curve = $state<number[]>(new Array(W).fill(0))
+  let asked = 0
+  $effect(() => {
+    const mine = ++asked
+    eqCurve({ ...effects, on: true }, W).then((next) => {
+      // Answers can overtake each other while a point is dragged.
+      if (mine === asked) curve = next
+    })
+  })
 
   $effect(() => {
     const ctx = canvas.getContext('2d')
@@ -53,9 +59,9 @@
     for (let x = 0; x < W; x++) ctx.fillRect(x, Math.round(yOf(0)), 1, 1)
     // The curve, filled down to 0 dB, one skin pixel per column.
     const zero = Math.round(yOf(0))
-    let last = Math.round(yOf(response(freqOf(0))))
+    let last = Math.round(yOf(curve[0] ?? 0))
     for (let x = 0; x < W; x++) {
-      const y = Math.round(Math.min(H - 1, Math.max(0, yOf(response(freqOf(x))))))
+      const y = Math.round(Math.min(H - 1, Math.max(0, yOf(curve[x] ?? 0))))
       ctx.fillStyle = on ? 'rgba(255, 58, 42, 0.22)' : 'rgba(122, 42, 36, 0.2)'
       ctx.fillRect(x, Math.min(y, zero), 1, Math.abs(zero - y))
       ctx.fillStyle = on ? '#ff3a2a' : '#7a2a24'

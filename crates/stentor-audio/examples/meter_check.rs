@@ -123,7 +123,7 @@ fn main() -> Res {
     let before = others(&id)?;
 
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let mixer = Mixer::start(&recovery, None, BTreeMap::new(), Ducking::default(), {
+    let mixer = Mixer::start(&recovery, None, BTreeMap::new(), BTreeMap::new(), Ducking::default(), {
         let seen = seen.clone();
         move |event| {
             if let MixerEvent::Meters(meters) = event {

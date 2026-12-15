@@ -57,15 +57,21 @@ fn main() -> Res {
     let id = session.exe.to_string_lossy().into_owned();
 
     let boosting = Arc::new(Mutex::new(false));
-    let mut mixer =
-        Mixer::start(&folder.path().join("recovery.json"), None, BTreeMap::new(), Ducking::default(), {
+    let mut mixer = Mixer::start(
+        &folder.path().join("recovery.json"),
+        None,
+        BTreeMap::new(),
+        BTreeMap::new(),
+        Ducking::default(),
+        {
             let boosting = boosting.clone();
             move |event| {
                 if let MixerEvent::NeedsGuard(on) = event {
                     *boosting.lock().unwrap() = on;
                 }
             }
-        })?;
+        },
+    )?;
     mixer.set_watched(true);
     let recorder = Recorder::start(Source::Own)?;
     sleep(Duration::from_millis(800));
