@@ -614,11 +614,14 @@
     z-index: 2;
   }
 
+  /* The bitmaps' top two rows are the dark outline of the render. It suits the outer frame, but this
+     pipe lies inside the window, so they are cut off; the pipe itself stays where it was. */
   .divider i {
     position: absolute;
-    top: 0;
-    height: 52px;
+    top: 4px;
+    height: 48px;
     background-size: auto 56px;
+    background-position-y: -4px;
     image-rendering: pixelated;
   }
 
