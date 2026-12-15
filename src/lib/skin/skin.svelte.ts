@@ -117,6 +117,8 @@ export function nine(name: string, sliced = name, repeat: 'round' | 'stretch' = 
   const s = slices[sliced] ?? { top: 0, right: 0, bottom: 0, left: 0 }
   return [
     'box-sizing:border-box',
+    // Skin pixels are 2×2 on screen: blown up without smoothing, or they blur.
+    'image-rendering:pixelated',
     'border-style:solid',
     'border-color:transparent',
     `border-width:${px(s.top)} ${px(s.right)} ${px(s.bottom)} ${px(s.left)}`,
