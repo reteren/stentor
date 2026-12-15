@@ -4,9 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::{
-    anchored, deferred, div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement,
-    MouseButton, MouseMoveEvent, ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled,
-    Window,
+    deferred, div, prelude::FluentBuilder, px, Context, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Window,
 };
 use stentor_core::Effects;
 
@@ -15,6 +14,52 @@ use crate::model::{Backend, Model};
 use crate::skin::Skin;
 use crate::ui::{framed, text, Pad};
 use crate::{backdrop, channel, effects, master, shot};
+
+/// A list open under its box, with the row under the hand.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Menu {
+    /// The output in the title.
+    Device(usize),
+    /// The device the mixer opens on, in the settings.
+    Opens(usize),
+    /// A program's role in the ducking list.
+    Role(String, usize),
+}
+
+impl Menu {
+    pub fn hover(&self) -> usize {
+        match self {
+            Menu::Device(i) | Menu::Opens(i) | Menu::Role(_, i) => *i,
+        }
+    }
+
+    pub fn set_hover(&mut self, to: usize) {
+        match self {
+            Menu::Device(i) | Menu::Opens(i) | Menu::Role(_, i) => *i = to,
+        }
+    }
+
+    pub fn device(&self) -> Option<usize> {
+        match self {
+            Menu::Device(i) => Some(*i),
+            _ => None,
+        }
+    }
+
+    pub fn opens(&self) -> Option<usize> {
+        match self {
+            Menu::Opens(i) => Some(*i),
+            _ => None,
+        }
+    }
+
+    pub fn role(&self, program: &str) -> Option<usize> {
+        match self {
+            Menu::Role(id, i) if id == program => Some(*i),
+            _ => None,
+        }
+    }
+}
 
 pub struct Stentor {
     pub model: Model,
@@ -25,10 +70,13 @@ pub struct Stentor {
     pub held: Option<(String, Effects)>,
     pub channels: ScrollHandle,
     pub hand: crate::hand::Hand,
-    /// The title button under the hand.
-    hovered: Option<&'static str>,
-    /// The list of devices, open, with the row under the hand.
-    menu: Option<usize>,
+    /// The button under the hand that brightens.
+    pub hovered: Option<&'static str>,
+    /// The open list, with the row under the hand.
+    pub menu: Option<Menu>,
+    pub drawer: crate::settings::Drawer,
+    /// The window's own focus: keys reach it when nothing inside has the focus.
+    focus: gpui_kit::FocusHandle,
     /// Debug: a picture of the window goes here, then the program quits.
     shot: Option<PathBuf>,
 }
@@ -52,7 +100,7 @@ impl Stentor {
             })
             .detach();
         }
-        Self {
+        let mut this = Self {
             model,
             backend,
             chosen: None,
@@ -61,8 +109,13 @@ impl Stentor {
             hand: Default::default(),
             hovered: None,
             menu: None,
+            drawer: Default::default(),
+            focus: cx.focus_handle(),
             shot,
-        }
+        };
+        window.focus(&this.focus, cx);
+        this.drawer_setup(window, cx);
+        this
     }
 
     /// The program the effects act on: the chosen one, or the first.
@@ -109,11 +162,50 @@ impl Stentor {
     }
 }
 
+/// The hand's moves and its letting go, wherever in the window they happen: a held fader or knob follows
+/// the hand over the drawer and the master bay too, which take the hover from the parts below them.
+fn hand_everywhere(view: gpui_kit::Entity<Stentor>) -> impl IntoElement {
+    gpui_kit::canvas(
+        |_, _, _| {},
+        move |_, (), window: &mut Window, _| {
+            let moves = view.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase != gpui_kit::DispatchPhase::Capture {
+                    return;
+                }
+                moves.update(cx, |this, cx| {
+                    if !this.drawer_moves(e.position, e.modifiers.shift, cx) {
+                        this.hand_moves(e.position, e.modifiers, cx);
+                    }
+                });
+            });
+            let ups = view.clone();
+            window.on_mouse_event(move |e: &gpui_kit::MouseUpEvent, phase, _, cx| {
+                if phase != gpui_kit::DispatchPhase::Capture || e.button != MouseButton::Left {
+                    return;
+                }
+                ups.update(cx, |this, cx| {
+                    if !this.drawer_up(cx) {
+                        this.hand_up(cx);
+                    }
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 /// Windows this low show the mixer alone; the effects keep working.
 const LOW: f32 = 800.;
 
 impl Render for Stentor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The main color changed: the skin is drawn again in it.
+        if cx.global::<Gallery>().skin.main != self.model.prefs.color {
+            let skin = Skin::new(self.model.prefs.color);
+            cx.global_mut::<Gallery>().set_skin(skin, window);
+        }
         cx.global_mut::<Gallery>().next_frame(window);
         self.load_icons(cx);
         let targets: Vec<_> = self
@@ -127,6 +219,10 @@ impl Render for Stentor {
             .chain((0..stentor_core::BANDS).map(crate::hand::Target::Band))
             .collect();
         self.hand.ensure_focus(targets, cx);
+        // Keys keep reaching the window after a field lets the focus go.
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
         let skin = cx.global::<Gallery>().skin.clone();
         let size = window.viewport_size();
         let low = f32::from(size.height) < LOW;
@@ -136,10 +232,15 @@ impl Render for Stentor {
             .size_full()
             .relative()
             .font_family("Silkscreen")
-            .on_mouse_move(
-                cx.listener(|this, e: &MouseMoveEvent, _, cx| this.hand_moves(e.position, e.modifiers, cx)),
-            )
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.hand_up(cx)));
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                // Esc closes the settings, unless the hotkey is listening for it.
+                if e.keystroke.key == "escape" && this.model.prefs.open && !this.model.prefs.recording {
+                    this.open_settings(false, cx);
+                }
+            }))
+            .child(hand_everywhere(cx.entity()));
+        let drawer = self.drawer(&skin, window, cx);
         // The web snapshots show the dark canvas of Chromium through the see-through window.
         let root = if self.shot.is_some() { root.bg(gpui_kit::rgb(0x121212)) } else { root };
         root.children(backdrop::backdrop(size))
@@ -157,6 +258,7 @@ impl Render for Stentor {
             )
             // Its last hoses bend over the divider, so the bay lies above it.
             .child(deferred(master::bay(self, &skin, low, cx)).with_priority(1))
+            .when_some(drawer, |root, drawer| root.child(deferred(drawer).with_priority(2)))
     }
 }
 
@@ -229,10 +331,29 @@ impl Stentor {
                     .max_w(px(320.))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu = if this.menu.is_some() { None } else { Some(current) };
+                        this.menu = match this.menu {
+                            Some(Menu::Device(_)) => None,
+                            _ => Some(Menu::Device(current)),
+                        };
                         cx.notify();
                     }))
-                    .when_some(self.menu, |e, hover| e.child(self.device_menu(&names, hover, skin, cx)))
+                    .when_some(self.menu.as_ref().and_then(Menu::device), |e, hover| {
+                        e.child(self.list_menu(
+                            &names,
+                            hover,
+                            crate::settings::ListLook { below: 26., font: 16., line: 14. },
+                            skin,
+                            cx,
+                            |this, i, cx| {
+                                let device = i
+                                    .checked_sub(1)
+                                    .and_then(|d| this.model.mixer.devices.get(d))
+                                    .map(|d| d.id.clone());
+                                this.backend.select_device(&mut this.model, device);
+                                cx.notify();
+                            },
+                        ))
+                    })
                     .child(
                         div()
                             .w(px(longest + crate::glyph::SELECT_EXTRA))
@@ -255,7 +376,7 @@ impl Stentor {
                 .on_hover(cx.listener(|this, on: &bool, _, cx| this.hover("settings", *on, cx)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let open = !this.model.prefs.open;
-                    this.backend.open_settings(&mut this.model, open);
+                    this.open_settings(open, cx);
                     cx.notify();
                 })),
             )
@@ -269,66 +390,7 @@ impl Stentor {
             )
     }
 
-    /// The devices to choose from, under the device's LCD, in the colors of the web window's options.
-    fn device_menu(
-        &self,
-        names: &[String],
-        hover: usize,
-        skin: &Skin,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let (back, front) = (skin.color("list"), skin.color("hot-text"));
-        deferred(
-            anchored().snap_to_window().child(
-                div()
-                    .id("device-menu")
-                    // Under the LCD, from its outer edge.
-                    .mt(px(26.))
-                    .ml(px(-6.))
-                    .flex()
-                    .flex_col()
-                    .bg(back)
-                    .border_1()
-                    .border_color(front)
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }))
-                    .children(names.iter().enumerate().map(|(i, name)| {
-                        let lit = i == hover;
-                        div()
-                            .id(i)
-                            .h(px(20.))
-                            .px(px(6.))
-                            .flex()
-                            .items_center()
-                            .when(lit, |e| e.bg(front))
-                            .cursor_pointer()
-                            .on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                                if *on && this.menu != Some(i) {
-                                    this.menu = Some(i);
-                                    cx.notify();
-                                }
-                            }))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.menu = None;
-                                let device = i
-                                    .checked_sub(1)
-                                    .and_then(|d| this.model.mixer.devices.get(d))
-                                    .map(|d| d.id.clone());
-                                this.backend.select_device(&mut this.model, device);
-                                cx.notify();
-                            }))
-                            .child(text(name.clone(), 16., 14., if lit { back } else { front }))
-                    })),
-            ),
-        )
-        .with_priority(1)
-    }
-
-    fn hover(&mut self, id: &'static str, on: bool, cx: &mut Context<Self>) {
+    pub fn hover(&mut self, id: &'static str, on: bool, cx: &mut Context<Self>) {
         let next = if on { Some(id) } else { self.hovered.filter(|h| *h != id) };
         if next != self.hovered {
             self.hovered = next;

@@ -16,14 +16,21 @@ pub struct Label {
     /// Centred on the left edge of its box, as CSS `translate: -50% 0` does: on a half pixel when the
     /// line is an odd number of pixels wide, which GPUI's whole-pixel layout cannot place.
     centred: bool,
+    /// CSS `letter-spacing`: room after every letter, the last one too.
+    spacing: f32,
 }
 
 pub fn label(content: impl Into<SharedString>) -> Label {
-    Label { content: content.into(), centred: false }
+    Label { content: content.into(), centred: false, spacing: 0. }
 }
 
 pub fn label_centred(content: impl Into<SharedString>) -> Label {
-    Label { content: content.into(), centred: true }
+    Label { content: content.into(), centred: true, spacing: 0. }
+}
+
+/// A line with room after every letter.
+pub fn label_spaced(content: impl Into<SharedString>, spacing: f32) -> Label {
+    Label { content: content.into(), centred: false, spacing }
 }
 
 pub struct Shaped {
@@ -60,7 +67,8 @@ impl Element for Label {
         let line = shape(&self.content, window);
         let height = window.text_style().line_height_in_pixels(window.rem_size());
         let mut style = Style::default();
-        style.size.width = line.width.into();
+        let letters = self.content.chars().count() as f32;
+        style.size.width = (line.width + px(self.spacing * letters)).into();
         style.size.height = height.into();
         // A line that may be cut with an ellipsis shrinks below its width; any other keeps it, even in a
         // box of no width that centres it.
@@ -100,7 +108,9 @@ impl Element for Label {
         let room = f32::from(bounds.size.width);
         let mut line = &shaped.line;
         let cut;
-        if f32::from(line.width) > room + 0.01 {
+        // The layout rounds a box to whole pixels and can take up to a pixel off a line that fits: only
+        // a line longer than that is cut.
+        if f32::from(line.width) > room + 1. {
             if let Some(TextOverflow::Truncate(ellipsis)) = window.text_style().text_overflow {
                 cut = truncate(&self.content, &ellipsis, room, window);
                 line = &cut;
@@ -110,12 +120,19 @@ impl Element for Label {
         if self.centred {
             origin.x -= shaped.line.width / 2.;
         }
-        paint_line(line, origin, shaped.height, window, cx);
+        paint_line(line, origin, shaped.height, self.spacing, window, cx);
     }
 }
 
 /// Paints a shaped line from `origin`, a whole pixel, as Chromium would draw it.
-fn paint_line(line: &ShapedLine, origin: Point<Pixels>, height: Pixels, window: &mut Window, cx: &mut App) {
+fn paint_line(
+    line: &ShapedLine,
+    origin: Point<Pixels>,
+    height: Pixels,
+    spacing: f32,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let style = window.text_style();
     let scale = window.scale_factor();
     let color: Rgba = style.color.into();
@@ -133,10 +150,15 @@ fn paint_line(line: &ShapedLine, origin: Point<Pixels>, height: Pixels, window: 
         .runs
         .iter()
         .flat_map(|run| run.glyphs.iter())
-        .map(|g| (g.id.0 as u16, quarter + f32::from(g.position.x) * scale))
+        .enumerate()
+        .map(|(i, g)| (g.id.0 as u16, quarter + (f32::from(g.position.x) + spacing * i as f32) * scale))
         .collect();
     let size = f32::from(line.font_size) * scale;
-    let key = (format!("{}\u{0}{}", line.text, (quarter * 4.) as u8), (size * 64.).round() as u32, color);
+    let key = (
+        format!("{}\u{0}{}\u{0}{spacing}", line.text, (quarter * 4.) as u8),
+        (size * 64.).round() as u32,
+        color,
+    );
     let Some(text) = cx.global_mut::<Gallery>().text(key, &glyphs) else {
         return;
     };

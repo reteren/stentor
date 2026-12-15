@@ -58,7 +58,7 @@ pub enum Repeat {
 pub struct Raster {
     pub w: u32,
     pub h: u32,
-    px: Vec<[u8; 4]>,
+    pub px: Vec<[u8; 4]>,
 }
 
 impl From<Bitmap> for Raster {
@@ -239,6 +239,15 @@ impl Raster {
                 let below = [color[0], color[1], color[2], (s * 255.).round().clamp(0., 255.) as u8];
                 *p = over(*p, below);
             }
+        }
+    }
+
+    /// Only the blurred shadow of what is drawn, in `color` at `opacity`: what was drawn is gone.
+    pub fn shadow_only(&mut self, sigma: f32, color: [u8; 3], opacity: f32) {
+        let alpha: Vec<f32> = self.px.iter().map(|p| f32::from(p[3]) / 255.).collect();
+        let shadow = gaussian(&alpha, self.w as usize, self.h as usize, sigma);
+        for (p, s) in self.px.iter_mut().zip(shadow) {
+            *p = [color[0], color[1], color[2], (s * opacity * 255.).round().clamp(0., 255.) as u8];
         }
     }
 

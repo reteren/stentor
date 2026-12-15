@@ -17,6 +17,7 @@ mod label;
 mod master;
 mod model;
 mod raster;
+mod settings;
 mod shot;
 mod skin;
 mod type_;

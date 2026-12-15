@@ -30,7 +30,20 @@ pub enum Art {
     /// The equalizer's graph on its background: the row of the curve in every column, the row of the first
     /// value before clamping, and whether the equalizer is on.
     Graph { rows: Vec<i32>, first: i32, on: bool },
+    /// The color picker's field for a hue, in hundredths of a degree: white to the hue across, black
+    /// coming up from below.
+    Shade(u32),
+    /// The strip of every hue under it.
+    Hues,
+    /// CSS `filter: drop-shadow(0 10px 16px rgb(0 0 0 / 0.6))` of the settings drawer: its frame with
+    /// the plate inside, `SHADOW` pixels larger on every side.
+    Shadow,
+    /// The list's arrow, `Icon.svelte`'s chevron: a 1.5 px stroke on a 16 px grid, in a color.
+    Chevron([u8; 3]),
 }
+
+/// How far the drawer's shadow reaches past it on every side.
+pub const SHADOW: f32 = 64.;
 
 /// The title buttons' `brightness()` under the hand.
 pub const BRIGHT: f32 = 1.3;
@@ -76,6 +89,78 @@ impl Art {
             Self::Graph { ref rows, first, on } => {
                 let graph = graph_bitmap(skin, rows, first, on);
                 raster.draw(&graph, Part::whole(&graph), all);
+            }
+            Self::Shade(hue) => {
+                let pure = stentor_core::Hsv { h: hue as f32 / 100., s: 1., v: 1. }.color().rgb();
+                for y in 0..h {
+                    // `to top`: black at the bottom, see-through at the top.
+                    let black = (y as f32 + 0.5) / h as f32;
+                    for x in 0..w {
+                        let t = (x as f32 + 0.5) / w as f32;
+                        let c = pure.map(|p| (255. + (f32::from(p) - 255.) * t) * (1. - black));
+                        raster.px[(y * w + x) as usize] = [c[0], c[1], c[2], 255.].map(|v| v.round() as u8);
+                    }
+                }
+            }
+            Self::Hues => {
+                const STOPS: [u32; 7] =
+                    [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000];
+                let rgb = |hex: u32| [(hex >> 16) as f32, (hex >> 8 & 255) as f32, (hex & 255) as f32];
+                for x in 0..w {
+                    let t = (x as f32 + 0.5) / w as f32 * 6.;
+                    let i = (t.floor() as usize).min(5);
+                    let (a, b, f) = (rgb(STOPS[i]), rgb(STOPS[i + 1]), t - i as f32);
+                    let c = [0, 1, 2].map(|k| (a[k] + (b[k] - a[k]) * f).round() as u8);
+                    for y in 0..h {
+                        raster.px[(y * w + x) as usize] = [c[0], c[1], c[2], 255];
+                    }
+                }
+            }
+            Self::Shadow => {
+                let margin = SHADOW * scale;
+                let drop = 10. * scale;
+                let inner = Area::new(margin, margin + drop, w as f32 - 2. * margin, h as f32 - 2. * margin);
+                raster.nine(
+                    skin.bitmap("settings-frame"),
+                    skin.insets("settings-frame"),
+                    PIXEL * scale,
+                    Repeat::Round,
+                    inner,
+                );
+                // The plate fills the frame's middle.
+                let border = 14. * PIXEL * scale;
+                let (x0, y0) = ((inner.x + border) as u32, (inner.y + border) as u32);
+                let (x1, y1) = ((inner.x + inner.w - border) as u32, (inner.y + inner.h - border) as u32);
+                for y in y0..y1.min(h) {
+                    for x in x0..x1.min(w) {
+                        raster.px[(y * w + x) as usize][3] = 255;
+                    }
+                }
+                raster.shadow_only(16. * scale, [0, 0, 0], 0.6);
+            }
+            Self::Chevron(color) => {
+                // Distance from the path `m4.5 6.5 3.5 3.5 3.5-3.5`, sampled 4 x 4 times a pixel.
+                let unit = w as f32 / 16.;
+                let segments = [((4.5, 6.5), (8., 10.)), ((8., 10.), (11.5, 6.5))];
+                let near = |px: f32, py: f32| {
+                    segments.iter().any(|&((ax, ay), (bx, by))| {
+                        let (dx, dy) = (bx - ax, by - ay);
+                        let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+                        (px - ax - t * dx).hypot(py - ay - t * dy) <= 0.75
+                    })
+                };
+                for y in 0..h {
+                    for x in 0..w {
+                        let mut inside = 0;
+                        for k in 0..16 {
+                            let sx = (x as f32 + (k % 4) as f32 / 4. + 0.125) / unit;
+                            let sy = (y as f32 + (k / 4) as f32 / 4. + 0.125) / unit;
+                            inside += u32::from(near(sx, sy));
+                        }
+                        let a = (inside * 255 / 16) as u8;
+                        raster.px[(y * w + x) as usize] = [color[0], color[1], color[2], a];
+                    }
+                }
             }
             Self::Glow(name) => {
                 let margin = GLOW * scale;
