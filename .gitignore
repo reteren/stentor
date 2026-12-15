@@ -4,8 +4,6 @@ target
 .env
 .env.*
 !.env.example
-vite.config.ts.timestamp-*
-src-tauri/gen/schemas
 .claude/
 .vscode/*
 .idea/

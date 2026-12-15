@@ -15,7 +15,7 @@ use windows::Win32::Graphics::DirectWrite::*;
 use crate::skin::Bitmap;
 
 /// Silkscreen, as GPUI also loads it.
-const FONT: &[u8] = include_bytes!("../../../public/fonts/Silkscreen-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../assets/fonts/Silkscreen-Regular.ttf");
 
 struct Writer {
     factory: IDWriteFactory5,

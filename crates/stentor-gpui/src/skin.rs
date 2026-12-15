@@ -7,7 +7,7 @@ use stentor_core::{Color, Skin as Tints};
 
 macro_rules! bitmaps {
     ($($name:literal),* $(,)?) => {
-        &[$(($name, include_bytes!(concat!("../../../public/skin/", $name, ".png")) as &[u8])),*]
+        &[$(($name, include_bytes!(concat!("../assets/skin/", $name, ".png")) as &[u8])),*]
     };
 }
 
@@ -135,7 +135,7 @@ impl Skin {
 }
 
 fn slices() -> HashMap<String, Insets> {
-    let json: serde_json::Value = serde_json::from_str(include_str!("../../../public/skin/slices.json"))
+    let json: serde_json::Value = serde_json::from_str(include_str!("../assets/skin/slices.json"))
         .expect("slices.json is part of the exe");
     let side =
         |v: &serde_json::Value, key: &str| v.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;

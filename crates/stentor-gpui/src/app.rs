@@ -43,7 +43,7 @@ const UNLOAD_AFTER: Duration = Duration::from_secs(60);
 /// How often the device's own volume and level are read while the window shows them.
 const MASTER_EVERY: Duration = Duration::from_millis(66);
 
-const TRAY_ICON: &[u8] = include_bytes!("../../../src-tauri/icons/32x32.png");
+const TRAY_ICON: &[u8] = include_bytes!("../assets/icons/32x32.png");
 
 /// What reaches the app from its threads and from the window.
 pub enum Event {
@@ -617,6 +617,7 @@ fn open_window(cx: &mut App) {
         ..Default::default()
     };
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title(NAME);
         // Closing hides the mixer to the tray.
         window.on_window_should_close(cx, |_, cx| {
             // After this update of the window, which `hide` updates too.

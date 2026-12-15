@@ -32,7 +32,7 @@ use gpui_kit::{px, size, AppContext, Bounds, WindowBackgroundAppearance, WindowB
 use crate::art::Gallery;
 use crate::skin::Skin;
 
-const FONT: &[u8] = include_bytes!("../../../public/fonts/Silkscreen-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../assets/fonts/Silkscreen-Regular.ttf");
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
