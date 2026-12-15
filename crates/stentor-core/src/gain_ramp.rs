@@ -42,10 +42,12 @@ mod tests {
         ramp.process(&mut out, 2000.0);
         let max_step = 2000.0 / 480.0 * 1.01;
         assert!(out[0] <= max_step);
-        assert!(out.chunks_exact(2).all(|f| f[0] == f[1]));
+        assert!(out.as_chunks::<2>().0.iter().all(|f| f[0] == f[1]));
         assert!(out
-            .chunks_exact(2)
-            .zip(out[2..].chunks_exact(2))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(out[2..].as_chunks::<2>().0.iter())
             .all(|(a, b)| (b[0] - a[0]).abs() <= max_step));
         assert_eq!(out[480 * 2], 2000.0);
     }

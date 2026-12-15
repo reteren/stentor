@@ -34,7 +34,9 @@ fn heard(recorder: &Recorder, freq: f32) -> Res<[f32; 2]> {
         // Windows of 50 ms: a jump of the pitch shifter moves the phase.
         let ear: Vec<f32> = sound.iter().skip(ear).step_by(2).copied().collect();
         let windows: Vec<f32> = ear
-            .chunks_exact(2400)
+            .as_chunks::<2400>()
+            .0
+            .iter()
             .map(|window| {
                 let (mut re, mut im) = (0.0f64, 0.0f64);
                 for (n, s) in window.iter().enumerate() {

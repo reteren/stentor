@@ -162,7 +162,7 @@ impl Filter {
             return;
         }
         let Bell { b, a } = self.bell;
-        for frame in samples.chunks_exact_mut(2) {
+        for frame in samples.as_chunks_mut::<2>().0.iter_mut() {
             for (sample, m) in frame.iter_mut().zip(&mut self.memory) {
                 let x = f64::from(*sample);
                 let y = b[0] * x + m[0];
@@ -212,7 +212,7 @@ impl EffectChain {
         }
         // 5 ms from one side to the other.
         let most = 200.0 / self.rate as f32;
-        for frame in samples.chunks_exact_mut(2) {
+        for frame in samples.as_chunks_mut::<2>().0.iter_mut() {
             for ((sample, now), to) in frame.iter_mut().zip(&mut self.ears).zip(ears) {
                 *now += (to - *now).clamp(-most, most);
                 *sample *= *now;
@@ -280,7 +280,7 @@ impl PitchShift {
             }
         }
         let step = if wanted { 1.0 } else { -1.0 } / self.overlap as f32;
-        for frame in samples.chunks_exact_mut(2) {
+        for frame in samples.as_chunks_mut::<2>().0.iter_mut() {
             self.ring[self.written % RING] = [frame[0], frame[1]];
             self.written += 1;
             self.wet = (self.wet + step).clamp(0.0, 1.0);
@@ -477,7 +477,7 @@ mod tests {
             let left = ear(&out, 0)[48_000..].to_vec();
             let to = from * 2f32.powf(semitones / 12.0);
             // Windows of 100 ms: jumps may move the phase over a longer time.
-            let heard: f32 = left.chunks_exact(4800).map(|w| strength(w, to)).sum::<f32>() / 10.0;
+            let heard: f32 = left.as_chunks::<4800>().0.iter().map(|w| strength(w, to)).sum::<f32>() / 10.0;
             assert!(heard > 0.2, "{from} Hz by {semitones}: {heard}");
             assert!((rms(&left) / (0.25 / 2f32.sqrt()) - 1.0).abs() < 0.1, "{from} Hz by {semitones}");
         }

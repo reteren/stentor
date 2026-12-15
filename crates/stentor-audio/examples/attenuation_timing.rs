@@ -54,14 +54,19 @@ fn main() -> Res {
             while capture.get_next_packet_size()?.unwrap_or(0) > 0 {
                 let (frames, info) = capture.read_from_device(&mut bytes)?;
                 let peak = bytes[..frames as usize * 8]
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).abs())
                     .fold(0.0f32, f32::max);
                 let ms: Vec<String> = bytes[..frames as usize * 8]
                     .chunks(48 * 8)
                     .map(|c| {
-                        let peak =
-                            c.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).abs());
+                        let peak = c
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).abs());
                         format!("{:.5}", peak.fold(0.0f32, f32::max) / TONE_PEAK)
                     })
                     .collect();

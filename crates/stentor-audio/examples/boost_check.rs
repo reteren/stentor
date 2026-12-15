@@ -34,8 +34,8 @@ fn heard(recorder: &Recorder) -> Res<f32> {
 
 /// Pieces of 2 ms that are clearly quieter than the tone: gaps in the copy.
 fn gaps(samples: &[f32]) -> usize {
-    let quiet = |piece: &&[f32]| piece.iter().all(|s| s.abs() / SAFE_OUTPUT < TONE_PEAK);
-    samples.chunks_exact(96 * 2).filter(quiet).count()
+    let quiet = |piece: &&[f32; 96 * 2]| piece.iter().all(|s| s.abs() / SAFE_OUTPUT < TONE_PEAK);
+    samples.as_chunks::<{ 96 * 2 }>().0.iter().filter(quiet).count()
 }
 
 /// Supervises for a while and returns the last state and the loudest output.

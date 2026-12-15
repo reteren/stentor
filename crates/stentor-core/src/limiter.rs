@@ -82,7 +82,7 @@ mod tests {
     fn keeps_stereo_ratio() {
         let mut out = stereo_sine(2.0, 1.0, 4800);
         Limiter::new(RATE, CEILING).process(&mut out);
-        for frame in out.chunks_exact(2).filter(|f| f[0].abs() > 0.01) {
+        for frame in out.as_chunks::<2>().0.iter().filter(|f| f[0].abs() > 0.01) {
             assert!((frame[1] / frame[0] - 0.5).abs() < 1e-4);
         }
     }

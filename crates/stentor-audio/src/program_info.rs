@@ -100,8 +100,8 @@ unsafe fn icon_pixels(icon: HICON) -> Option<Vec<u8>> {
     if rows != ICON_SIZE as i32 {
         return None;
     }
-    let has_alpha = pixels.chunks_exact(4).any(|p| p[3] != 0);
-    for p in pixels.chunks_exact_mut(4) {
+    let has_alpha = pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
+    for p in pixels.as_chunks_mut::<4>().0.iter_mut() {
         p.swap(0, 2);
         if !has_alpha {
             p[3] = 255;
@@ -127,7 +127,7 @@ mod tests {
     fn icon_has_visible_pixels() {
         let icon = program_icon(Path::new(EXPLORER)).unwrap();
         assert_eq!(icon.len(), ICON_SIZE * ICON_SIZE * 4);
-        assert!(icon.chunks_exact(4).any(|p| p[3] > 200));
+        assert!(icon.as_chunks::<4>().0.iter().any(|p| p[3] > 200));
         assert!(program_icon(Path::new(r"C:\nowhere\x.exe")).is_none());
     }
 }

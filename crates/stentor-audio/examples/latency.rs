@@ -147,7 +147,7 @@ fn main() -> Res {
     stream.stop(&mut recovery)?;
 
     for (samples, name) in recordings {
-        let left: Vec<f32> = samples.chunks_exact(2).map(|f| f[0]).collect();
+        let left: Vec<f32> = samples.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
         match delay(&left) {
             Some(frames) => print!("{name}: {:.1} ms  ", frames as f32 * 1000.0 / RATE as f32),
             None => print!("{name}: bursts not found  "),

@@ -108,7 +108,9 @@ fn main() -> Res {
         if queue.len() >= RATE / 2 * FRAME_BYTES {
             let bytes: Vec<u8> = queue.drain(..).collect();
             let left: Vec<f64> = bytes
-                .chunks_exact(FRAME_BYTES)
+                .as_chunks::<FRAME_BYTES>()
+                .0
+                .iter()
                 .map(|f| f64::from(f32::from_le_bytes([f[0], f[1], f[2], f[3]])))
                 .collect();
             // The last quarter second, so a volume change rarely falls inside.

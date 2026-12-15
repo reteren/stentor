@@ -545,7 +545,7 @@ impl Streams {
                     break;
                 }
                 let block = &mut self.samples[..frames as usize * 2];
-                for (sample, raw) in block.iter_mut().zip(self.bytes.chunks_exact(4)) {
+                for (sample, raw) in block.iter_mut().zip(self.bytes.as_chunks::<4>().0.iter()) {
                     *sample = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
                 }
                 let keep_from = shared.keep_from.load(Relaxed);
@@ -588,7 +588,8 @@ impl Streams {
             }
             self.samples[..silent * 2].fill(0.0);
             let frames = silent + self.queue.pull(&mut self.samples[silent * 2..wanted * 2]);
-            for (raw, sample) in self.bytes.chunks_exact_mut(4).zip(&self.samples[..frames * 2]) {
+            for (raw, sample) in self.bytes.as_chunks_mut::<4>().0.iter_mut().zip(&self.samples[..frames * 2])
+            {
                 raw.copy_from_slice(&sample.to_le_bytes());
             }
             self.render.write_to_device(&self.bytes[..frames * FRAME_BYTES], None)?;

@@ -156,7 +156,12 @@ mod tests {
         let mut out = vec![0.0; 1200];
         queue.pull(&mut out);
         assert!(out[0] < 0.01, "{}", out[0]);
-        assert!(out.chunks_exact(2).zip(out[2..].chunks_exact(2)).all(|(a, b)| (b[0] - a[0]).abs() < 0.01));
+        assert!(out
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(out[2..].as_chunks::<2>().0.iter())
+            .all(|(a, b)| (b[0] - a[0]).abs() < 0.01));
         assert_eq!(out[1198], 0.999);
     }
 
