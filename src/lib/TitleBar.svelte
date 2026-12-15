@@ -11,6 +11,7 @@
   } from './api'
   import DeviceSelect from './DeviceSelect.svelte'
   import Icon from './Icon.svelte'
+  import logo from '../assets/logo.png'
 
   interface Props {
     devices: Device[]
@@ -27,9 +28,7 @@
 </script>
 
 <header class="titlebar" data-tauri-drag-region>
-  <span class="mark" data-tauri-drag-region aria-hidden="true">
-    <i style:height="45%"></i><i style:height="80%"></i><i style:height="100%"></i>
-  </span>
+  <img class="mark" src={logo} alt="" data-tauri-drag-region draggable="false" />
   <span class="name" data-tauri-drag-region>Stentor</span>
 
   <div class="device" data-tauri-drag-region>
@@ -82,21 +81,8 @@
   }
 
   .mark {
-    display: flex;
-    align-items: flex-end;
-    gap: 2px;
-    width: 14px;
-    height: 14px;
-  }
-
-  .mark i {
-    flex: 1;
-    background: var(--accent);
-    border-radius: 1px;
-  }
-
-  .mark i:last-child {
-    background: var(--hot);
+    width: 24px;
+    height: 24px;
   }
 
   .name {
