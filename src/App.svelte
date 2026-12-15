@@ -1,9 +1,12 @@
 <script lang="ts">
   import { flip } from 'svelte/animate'
   import { quintOut } from 'svelte/easing'
-  import { fly, slide } from 'svelte/transition'
+  import { fly } from 'svelte/transition'
   import {
+    closeWindow,
+    minimizeWindow,
     openSettings,
+    selectDevice,
     watchMeters,
     watchSettings,
     watchView,
@@ -11,9 +14,12 @@
     type Settings as AppSettings,
     type View,
   } from './lib/api'
-  import Channel from './lib/Channel.svelte'
   import Settings from './lib/Settings.svelte'
-  import TitleBar from './lib/TitleBar.svelte'
+  import Equalizer from './lib/skin/Equalizer.svelte'
+  import Knob from './lib/skin/Knob.svelte'
+  import MasterBay from './lib/skin/MasterBay.svelte'
+  import SkinChannel from './lib/skin/SkinChannel.svelte'
+  import { DEFAULT_BANDS, nine, url, type Band } from './lib/skin/skin'
 
   let view = $state<View | null>(null)
   let settings = $state<AppSettings>(window.startSettings)
@@ -22,29 +28,51 @@
   watchSettings((next) => (settings = next))
   watchMeters((next) => (meters = Object.fromEntries(next.map((m) => [m.id, m]))))
 
-  /** With reduced motion things still appear and go, only without travel. */
   const still = matchMedia('(prefers-reduced-motion: reduce)')
   const travel = (px: number) => (still.matches ? 0 : px)
 
   const mixer = $derived(view?.mixer)
-  const problems = $derived(mixer?.programs.filter((p) => p.problem) ?? [])
-  const notices = $derived([
-    ...(view?.notice ? [{ key: 'notice', text: view.notice }] : []),
-    ...(settings.hotkey_problem && !settings.open ? [{ key: 'hotkey', text: settings.hotkey_problem }] : []),
-    ...problems.map((p) => ({ key: p.id, text: `${p.name} ${p.problem}` })),
-  ])
+  const programs = $derived(mixer?.programs ?? [])
+  const problems = $derived(programs.filter((p) => p.problem))
+  const notice = $derived(
+    view?.notice ??
+      (settings.hotkey_problem && !settings.open ? settings.hotkey_problem : null) ??
+      (problems[0] ? `${problems[0].name} ${problems[0].problem}` : null),
+  )
 
-  $effect.pre(() => {
-    const { dark, ...colors } = settings.palette
-    const { style } = document.documentElement
-    style.colorScheme = dark ? 'dark' : 'light'
-    for (const [name, color] of Object.entries(colors)) style.setProperty(`--${name.replace('_', '-')}`, String(color))
-  })
+  /** The program the effects below act on. */
+  let chosen = $state<string | null>(null)
+  const selected = $derived(programs.find((p) => p.id === chosen) ?? programs[0])
+
+  /**
+   * Effects per program. The sound engine does not have them yet (F1–F3):
+   * for now they are only kept while the window lives.
+   */
+  interface Effects {
+    on: boolean
+    bands: Band[]
+    balance: number
+    pitch: number
+  }
+  let effects = $state<Record<string, Effects>>({})
+  const fresh = (): Effects => ({ on: true, bands: DEFAULT_BANDS.map((b) => ({ ...b })), balance: 0, pitch: 0 })
+  const fx = $derived(selected ? (effects[selected.id] ?? fresh()) : fresh())
+  function change(next: Partial<Effects>) {
+    if (selected) effects[selected.id] = { ...fx, ...next }
+  }
+
+  /** Blood on the iron: stain, where it sits, its size. Under the panels. */
+  const STAINS = [
+    [1, 'right: 22px; top: 90px', 112, 178],
+    [3, 'right: 30px; top: 46%', 96, 152],
+    [2, 'left: 210px; top: calc(100% - 410px)', 80, 128],
+    [4, 'left: 46%; bottom: 20px', 60, 96],
+    [5, 'left: 24px; bottom: 120px', 128, 204],
+  ] as const
 
   function escape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !settings.open) return
     openSettings(false)
-    // The focus was in the drawer, which is about to go.
     document.querySelector<HTMLElement>('[aria-controls="settings"]')?.focus()
   }
 
@@ -56,177 +84,413 @@
 
 <svelte:window onkeydown={escape} />
 
-<div class="desk">
-  <TitleBar
-    devices={mixer?.devices ?? []}
-    chosen={mixer?.chosen ?? null}
-    hotkey={settings.hotkey}
-    settingsOpen={settings.open}
-  />
-
-  {#each notices as notice (notice.key)}
-    <p class="notice" role="status" transition:slide={{ duration: 220, easing: quintOut }}>{notice.text}</p>
+<div class="win">
+  <i class="plate" style:background-image={url('plate-iron')}></i>
+  {#each STAINS as [n, place, w, h] (n)}
+    <i class="blood" style="{place}; width: {w}px; height: {h}px" style:background-image={url(`blood-${n}`)}></i>
+  {/each}
+  <i class="edge top" data-tauri-drag-region style:background-image={url('frame-edge-top')}></i>
+  <i class="edge bottom" style:background-image={url('frame-edge-bottom')}></i>
+  <i class="edge left" style:background-image={url('frame-edge-left')}></i>
+  <i class="edge right" style:background-image={url('frame-edge-right')}></i>
+  {#each ['tl', 'tr', 'bl', 'br'] as corner (corner)}
+    <i class="corner {corner}" data-tauri-drag-region style:background-image={url(`frame-corner-${corner}`)}></i>
   {/each}
 
-  <div class="page">
-    {#if mixer && !mixer.device}
-      <div class="empty">
-        <span class="silence" aria-hidden="true"><i></i><i></i><i></i></span>
-        <h1>No output device</h1>
-        <p>Plug in speakers or headphones, and the mixer will show up here.</p>
-      </div>
-    {:else if mixer && mixer.programs.length === 0}
-      <div class="empty">
-        <span class="silence" aria-hidden="true"><i></i><i></i><i></i></span>
-        <h1>Nothing is playing here</h1>
-        <p>A program appears as soon as it makes its first sound on this output.</p>
-      </div>
-    {:else}
-      <main class="channels" onwheel={sideways}>
-        {#each mixer?.programs ?? [] as program (program.id)}
-          <div
-            class="slot"
-            animate:flip={{ duration: still.matches ? 0 : 280, easing: quintOut }}
-            in:fly={{ y: travel(8), duration: 220, easing: quintOut }}
-            out:fly={{ y: travel(8), duration: 180 }}
-          >
-            <Channel {program} meter={meters[program.id]} />
-          </div>
-        {/each}
-      </main>
-    {/if}
-    {#if settings.open}
-      <div
-        class="drawer"
-        id="settings"
-        in:fly={{ x: travel(32), duration: 300, easing: quintOut }}
-        out:fly={{ x: travel(32), duration: 180, easing: quintOut }}
+  <div class="upper">
+    <MasterBay device={mixer?.device ?? null} />
+
+    <header class="title" data-tauri-drag-region>
+      <span class="logo" data-tauri-drag-region>STENTOR</span>
+      <span class="lcd device" style={nine('lcd-bezel')}>
+        <select
+          aria-label="Output"
+          value={mixer?.chosen ?? ''}
+          onchange={(event) => selectDevice(event.currentTarget.value || null)}
+        >
+          <option value="">WINDOWS DEFAULT</option>
+          {#each mixer?.devices ?? [] as device (device.id)}
+            <option value={device.id}>{device.name.toUpperCase()}</option>
+          {/each}
+        </select>
+      </span>
+      <span class="grow" data-tauri-drag-region></span>
+      <span class="lcd hotkey" style={nine('lcd-bezel')} data-tauri-drag-region title="Opens and hides the mixer">
+        {settings.hotkey.toUpperCase()}
+      </span>
+      <button
+        type="button"
+        class="title-button"
+        class:open={settings.open}
+        aria-label="Settings"
+        aria-expanded={settings.open}
+        aria-controls="settings"
+        title="Settings"
+        style:background-image={url(settings.open ? 'title-button-pressed' : 'title-button')}
+        onclick={() => openSettings(!settings.open)}
       >
-        <Settings {settings} devices={mixer?.devices ?? []} programs={mixer?.programs ?? []} />
-      </div>
+        <svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
+          <path d="M3 0h2v1h1v1h1v1h1v2h-1v1h-1v1h-1v1h-2v-1h-1v-1h-1v-1h-1v-2h1v-1h1v-1h1zM3 3v2h2v-2z" />
+        </svg>
+      </button>
+      <button type="button" class="title-button" aria-label="Minimize" title="Minimize" style:background-image={url('title-button')} onclick={minimizeWindow}>
+        <svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 6h6v1h-6z" /></svg>
+      </button>
+      <button type="button" class="title-button" aria-label="Hide to tray" title="Hide to tray" style:background-image={url('title-button')} onclick={closeWindow}>
+        <svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
+          <path d="M1 1h1v1h1v1h2v-1h1v-1h1v1h-1v1h-1v2h1v1h1v1h-1v-1h-1v-1h-2v1h-1v1h-1v-1h1v-1h1v-2h-1v-1h-1z" />
+        </svg>
+      </button>
+    </header>
+
+    {#if notice}
+      <p class="notice" role="status">{notice.toUpperCase()}</p>
     {/if}
+
+    <main class="channels" onwheel={sideways}>
+      {#if mixer && !mixer.device}
+        <p class="empty">NO OUTPUT DEVICE.<br />PLUG IN SPEAKERS OR HEADPHONES.</p>
+      {:else if mixer && programs.length === 0}
+        <p class="empty">NOTHING IS PLAYING HERE.<br />A PROGRAM SHOWS UP WITH ITS FIRST SOUND.</p>
+      {/if}
+      {#each programs as program (program.id)}
+        <div class="slot" animate:flip={{ duration: still.matches ? 0 : 240, easing: quintOut }} in:fly={{ y: travel(8), duration: 220 }}>
+          <SkinChannel
+            {program}
+            meter={meters[program.id]}
+            selected={program.id === selected?.id}
+            select={() => (chosen = program.id)}
+          />
+        </div>
+      {/each}
+    </main>
   </div>
+
+  <div class="divider">
+    <i class="run" style:background-image={url('divider')}></i>
+    <i class="cap-l" style:background-image={url('divider-cap-l')}></i>
+    <i class="cap-r" style:background-image={url('divider-cap-r')}></i>
+  </div>
+
+  <div class="fx">
+    <div class="knobs" style={nine('fx-bay', 'fx-bay')}>
+      <Knob
+        label="BALANCE"
+        value={fx.balance}
+        min={-1}
+        max={1}
+        step={0.05}
+        ends={['L', 'R']}
+        text={(v) => (v === 0 ? 'C' : `${v < 0 ? 'L' : 'R'}${Math.round(Math.abs(v) * 100)}`)}
+        change={(balance) => change({ balance })}
+        frames={64}
+      />
+      <Knob
+        label="PITCH"
+        value={fx.pitch}
+        min={-12}
+        max={12}
+        step={1}
+        ends={['-12', '+12']}
+        text={(v) => `${v > 0 ? '+' : ''}${v}`}
+        change={(pitch) => change({ pitch })}
+        frames={64}
+      />
+    </div>
+    <div class="eq-bay" style={nine('fx-bay', 'fx-bay')}>
+      <Equalizer
+        name={(selected?.name ?? 'NO PROGRAM').toUpperCase()}
+        on={fx.on}
+        bands={fx.bands}
+        setOn={(on) => change({ on })}
+        setBand={(i, band) => change({ bands: fx.bands.map((b, j) => (j === i ? band : b)) })}
+        reset={() => change({ bands: DEFAULT_BANDS.map((b) => ({ ...b })) })}
+      />
+    </div>
+  </div>
+
+  {#if settings.open}
+    <div class="drawer" id="settings" in:fly={{ x: travel(32), duration: 260, easing: quintOut }} out:fly={{ x: travel(32), duration: 160 }}>
+      <Settings {settings} devices={mixer?.devices ?? []} programs={programs} />
+    </div>
+  {/if}
 </div>
 
 <style>
+  @font-face {
+    font-family: Silk;
+    src: url('/fonts/Silkscreen-Regular.ttf');
+  }
+
   :global(:root) {
-    --digits: 'Bahnschrift', 'Segoe UI', sans-serif;
+    color-scheme: dark;
+    --pixel-font: Silk, monospace;
+    --skin-text: #f3cfc0;
+    --skin-soft: #c09a90;
+    --lcd-text: #ff4a3a;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-    --hover-ground: color-mix(in srgb, var(--ground-text) 8%, var(--ground));
-    --hover-panel: color-mix(in srgb, var(--text) 4%, var(--panel));
+    /* What the settings panel paints with. */
+    --digits: Silk, monospace;
+    --ground: #0e0e10;
+    --ground-text: #f3cfc0;
+    --panel: #1a1416;
+    --hover-panel: #241c1e;
+    --text: #f3cfc0;
+    --soft: #b08c84;
+    --hot: #ff3a2a;
+    --hot-text: #ff6a5a;
+    --accent: #ff3a2a;
+    --slot: #0c0808;
+    --cap: #2c2426;
+    --cap-edge: #5a4448;
+    --cap-text: #f3cfc0;
+    --cap-accent: #ff3a2a;
   }
 
   :global(body) {
     margin: 0;
     overflow: hidden;
-    background: var(--ground);
-    color: var(--ground-text);
-    accent-color: var(--accent);
-    font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
-    font-size: 14px;
+    background: #0e0e10;
+    color: var(--skin-text);
+    font-family: var(--pixel-font);
     user-select: none;
     cursor: default;
-    -webkit-font-smoothing: antialiased;
   }
 
   :global(::selection) {
-    background: var(--text);
-    color: var(--panel);
+    background: #ff3a2a;
+    color: #0e0e10;
   }
 
   :global(::-webkit-scrollbar) {
-    width: 10px;
-    height: 10px;
+    height: 8px;
+    width: 8px;
   }
 
   :global(::-webkit-scrollbar-thumb) {
-    background: var(--cap-edge);
-    border: 3px solid transparent;
-    border-radius: 5px;
-    background-clip: padding-box;
+    background: #5a3a38;
   }
 
-  :global(::-webkit-scrollbar-thumb:hover) {
-    background-color: var(--soft);
+  :global(::-webkit-scrollbar-track) {
+    background: #120808;
   }
 
-  :global(::-webkit-scrollbar-track),
-  :global(::-webkit-scrollbar-corner) {
-    background: transparent;
+  :global(.skin-button) {
+    height: 26px;
+    padding: 0 6px;
+    border-style: solid;
+    font: 16px/12px var(--pixel-font);
+    color: #d8c4bc;
+    background: none;
+    cursor: pointer;
+    image-rendering: pixelated;
   }
 
-  :global(button) {
-    height: 30px;
-    padding: 0 12px;
-    font: inherit;
-    font-size: 12px;
-    color: var(--cap-text);
-    background: var(--cap);
-    border: 1px solid var(--cap-edge);
-    border-radius: 6px;
-    white-space: nowrap;
-    transition:
-      transform 140ms var(--ease-out),
-      background-color 150ms ease,
-      border-color 150ms ease,
-      color 150ms ease;
+  :global(.skin-button[aria-pressed='true']) {
+    color: #fff;
   }
 
-  :global(button:hover) {
-    border-color: var(--text);
+  :global(.skin-button:active) {
+    translate: 0 2px;
   }
 
-  :global(button:active) {
-    transform: scale(0.97);
+  :global(.skin-button:focus-visible),
+  :global(.title-button:focus-visible) {
+    outline: 2px solid #ff5a48;
+    outline-offset: 1px;
   }
 
-  :global(:focus-visible) {
-    outline: 2px solid var(--text);
-    outline-offset: -1px;
-  }
-
-  .desk {
+  .win {
+    position: relative;
+    height: 100vh;
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    padding: 0 56px 56px;
+    box-sizing: border-box;
+  }
+
+  .win > i {
+    position: absolute;
+    image-rendering: pixelated;
+  }
+
+  .plate {
+    inset: 40px;
+    background-size: 256px 256px;
+  }
+
+  .blood {
+    background-size: 100% 100%;
+  }
+
+  .edge.top,
+  .edge.bottom {
+    left: 128px;
+    right: 128px;
+    height: 40px;
+    background-size: 256px 40px;
+    background-repeat: repeat-x;
+  }
+
+  .edge.top {
+    top: 0;
+  }
+
+  .edge.bottom {
+    bottom: 0;
+  }
+
+  .edge.left,
+  .edge.right {
+    top: 128px;
+    bottom: 128px;
+    width: 40px;
+    background-size: 40px 256px;
+    background-repeat: repeat-y;
+  }
+
+  .edge.left {
+    left: 0;
+  }
+
+  .edge.right {
+    right: 0;
+  }
+
+  .corner {
+    width: 128px;
+    height: 128px;
+    background-size: 100% 100%;
+  }
+
+  .tl {
+    left: 0;
+    top: 0;
+  }
+
+  .tr {
+    right: 0;
+    top: 0;
+  }
+
+  .bl {
+    left: 0;
+    bottom: 0;
+  }
+
+  .br {
+    right: 0;
+    bottom: 0;
+  }
+
+  /* The mixer: from the top edge down to the divider. */
+  .upper {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 52px 0 0 160px;
+    margin-left: -56px;
+    position: relative;
+  }
+
+  .title {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    margin-left: 56px;
+  }
+
+  .logo {
+    font-size: 24px;
+    line-height: 24px;
+    letter-spacing: 2px;
+    margin-right: 10px;
+  }
+
+  .lcd {
+    height: 26px;
+    padding: 0 6px;
+    font-size: 16px;
+    line-height: 14px;
+    color: var(--lcd-text);
+    white-space: nowrap;
+  }
+
+  .device {
+    min-width: 0;
+    max-width: 320px;
+  }
+
+  .device select {
+    appearance: none;
+    width: 100%;
+    max-width: 300px;
+    height: 14px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: 16px/14px var(--pixel-font);
+    color: var(--lcd-text);
+    cursor: pointer;
+    outline: none;
+  }
+
+  .device select option {
+    background: #1a0808;
+    color: #ff6a5a;
+  }
+
+  .grow {
+    flex: 1;
+    align-self: stretch;
+  }
+
+  .title-button {
+    width: 32px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+    background-size: 100% 100%;
+    image-rendering: pixelated;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+
+  .title-button:hover {
+    filter: brightness(1.3);
+  }
+
+  .title-button:active {
+    translate: 0 2px;
+  }
+
+  .title-button svg {
+    width: 16px;
+    height: 16px;
+    fill: var(--skin-text);
   }
 
   .notice {
     flex: none;
-    margin: 0 8px 6px;
-    padding: 9px 12px;
-    font-size: 13px;
-    display: flex;
-    align-items: baseline;
-    gap: 9px;
-    color: var(--ground-text);
-    background: var(--hover-ground);
-    border-radius: 8px;
-  }
-
-  .notice::before {
-    content: '';
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--hot);
-  }
-
-  .page {
-    position: relative;
-    flex: 1;
-    display: flex;
-    min-height: 0;
+    margin: 0 0 0 56px;
+    font-size: 8px;
+    line-height: 10px;
+    color: #ffb03a;
   }
 
   .channels {
     flex: 1;
+    min-height: 0;
     display: flex;
-    justify-content: safe center;
     gap: 6px;
-    min-width: 0;
-    padding: 0 8px 8px;
+    margin-left: 56px;
+    padding: 18px 0 6px;
     overflow-x: auto;
     overflow-y: hidden;
   }
@@ -235,75 +499,81 @@
     display: flex;
   }
 
-  .drawer {
+  .empty {
+    margin: auto 0;
+    padding: 0 20px;
+    font-size: 16px;
+    line-height: 24px;
+    color: var(--skin-soft);
+  }
+
+  /* Runs over the side edges of the frame and plugs into them with its end caps. */
+  .divider {
+    position: relative;
+    flex: none;
+    height: 56px;
+    margin: 8px -56px 0;
+    z-index: 2;
+  }
+
+  .divider i {
     position: absolute;
     top: 0;
-    right: 8px;
-    bottom: 8px;
-    display: flex;
-    width: min(340px, calc(100% - 16px));
-    border-radius: 12px;
-    box-shadow:
-      0 2px 6px rgb(0 0 0 / 0.12),
-      0 18px 40px -8px rgb(0 0 0 / 0.35);
+    height: 52px;
+    background-size: auto 56px;
+    image-rendering: pixelated;
   }
 
-  .empty {
+  .divider .run {
+    left: 64px;
+    right: 64px;
+    background-repeat: repeat-x;
+    background-size: 256px 56px;
+  }
+
+  .divider .cap-l {
+    left: 0;
+    width: 64px;
+  }
+
+  .divider .cap-r {
+    right: 0;
+    width: 64px;
+  }
+
+  .fx {
+    flex: none;
+    display: flex;
+    gap: 10px;
+    margin-top: 10px;
+    position: relative;
+  }
+
+  .knobs {
+    display: flex;
+    gap: 10px;
+    padding: 4px;
+  }
+
+  .eq-bay {
     flex: 1;
+    padding: 0 6px;
+  }
+
+  .drawer {
+    position: absolute;
+    top: 96px;
+    right: 56px;
+    bottom: 56px;
+    z-index: 5;
     display: flex;
-    flex-direction: column;
-    justify-content: center;
-    margin: 0 8px 8px;
-    padding: 0 12% 6vh;
-    background: var(--panel);
-    color: var(--text);
-    border-radius: 12px;
-  }
-
-  /* A meter with nothing on it. */
-  .silence {
-    display: flex;
-    align-items: flex-end;
-    gap: 5px;
-    height: 44px;
-    margin-bottom: 22px;
-  }
-
-  .silence i {
-    width: 8px;
-    height: 100%;
-    background: var(--slot);
-    mask: repeating-linear-gradient(to top, #000 0 4px, transparent 4px 7px);
-  }
-
-  .silence i:nth-child(2) {
-    height: 70%;
-  }
-
-  .silence i:nth-child(3) {
-    height: 85%;
-  }
-
-  .empty h1 {
-    margin: 0 0 8px;
-    font-size: 26px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-  }
-
-  .empty p {
-    margin: 0;
-    max-width: 44ch;
-    line-height: 1.5;
-    color: var(--soft);
+    width: min(340px, calc(100% - 112px));
+    box-shadow: 0 0 0 2px #5a3a38, 0 12px 32px rgb(0 0 0 / 0.6);
   }
 
   @media (prefers-reduced-motion: reduce) {
-    :global(*),
-    :global(*::before),
-    :global(*::after) {
+    :global(*) {
       animation-duration: 1ms !important;
-      /* An endless animation this short would flicker. */
       animation-iteration-count: 1 !important;
       transition-duration: 1ms !important;
     }

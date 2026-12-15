@@ -131,9 +131,9 @@ fn title_bar(app: &AppHandle) -> Option<Theme> {
     }
 }
 
-fn window_color(app: &AppHandle) -> Color {
-    let [r, g, b] = app.state::<AppState>().window_color().rgb();
-    Color(r, g, b, 255)
+/// The iron of the skin, so resizing never shows white or black squares.
+fn window_color(_app: &AppHandle) -> Color {
+    Color(14, 14, 16, 255)
 }
 
 fn present(window: &WebviewWindow) {

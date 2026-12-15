@@ -51,6 +51,20 @@ pub fn program_icon(program: &str) -> Response {
     Response::new(stentor_audio::program_icon(Path::new(program)).unwrap_or_default())
 }
 
+/// The device the mixer shows: its master volume and level.
+#[tauri::command(async)]
+pub fn get_master(device: Option<String>) -> Option<stentor_audio::MasterState> {
+    let mut state = stentor_audio::master_state(device.as_deref()).ok()?;
+    // The window shows the level on the same dB scale as the programs' meters.
+    state.peak = stentor_core::meter_position(state.peak);
+    Some(state)
+}
+
+#[tauri::command(async)]
+pub fn set_master(device: Option<String>, volume: f32, muted: bool) {
+    let _ = stentor_audio::set_master(device.as_deref(), volume, muted);
+}
+
 #[tauri::command]
 pub fn open_settings(app: AppHandle, state: State<AppState>, open: bool) {
     state.set_settings_open(&app, open);

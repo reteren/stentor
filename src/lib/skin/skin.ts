@@ -31,3 +31,13 @@ export function nine(name: string, sliced = name, repeat: 'round' | 'stretch' = 
     `border-image:${url(name)} ${s.top} ${s.right} ${s.bottom} ${s.left} fill ${repeat}`,
   ].join(';')
 }
+
+/** One equalizer band. */
+export interface Band {
+  /** Hz */
+  freq: number
+  /** dB */
+  gain: number
+}
+
+export const DEFAULT_BANDS: Band[] = [60, 150, 400, 1000, 2400, 6000, 15000].map((freq) => ({ freq, gain: 0 }))

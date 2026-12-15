@@ -3,16 +3,19 @@
 
   interface Props {
     label: string
+    /** Read by screen readers. */
+    name: string
+    color: string
     /** dB, −RANGE..+RANGE */
     gain: number
     change: (gain: number) => void
   }
-  let { label, gain, change }: Props = $props()
+  let { label, name, color, gain, change }: Props = $props()
 
-  const RANGE = 12
+  const RANGE = 18
   /** Skin pixels: travel of the cap and its size. */
-  const TRACK = 46
-  const CAP = { w: 15, h: 8 }
+  const TRACK = 60
+  const CAP = { w: 10, h: 8 }
 
   let slot: HTMLElement
   let grab: { y: number; gain: number } | null = null
@@ -48,7 +51,7 @@
     style:height={px(TRACK + CAP.h)}
     role="slider"
     tabindex="0"
-    aria-label="{label} Hz"
+    aria-label={name}
     aria-orientation="vertical"
     aria-valuemin={-RANGE}
     aria-valuemax={RANGE}
@@ -70,7 +73,7 @@
       style:top={px(Math.round(((RANGE - gain) / (RANGE * 2)) * TRACK))}
     ></i>
   </div>
-  <span>{label}</span>
+  <span style:color={color}>{label}</span>
 </div>
 
 <style>

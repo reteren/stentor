@@ -1,0 +1,89 @@
+{
+  "units": "skin px",
+  "pixel": 2,
+  "strip": {
+    "left": 8,
+    "top": 14,
+    "right": 8,
+    "bottom": 7
+  },
+  "fader-slot": {
+    "left": 4,
+    "top": 4,
+    "right": 4,
+    "bottom": 4
+  },
+  "meter-slot": {
+    "left": 2,
+    "top": 3,
+    "right": 2,
+    "bottom": 3
+  },
+  "lcd-bezel": {
+    "left": 4,
+    "top": 3,
+    "right": 4,
+    "bottom": 3
+  },
+  "button": {
+    "left": 5,
+    "top": 4,
+    "right": 5,
+    "bottom": 4
+  },
+  "button-hover": {
+    "left": 5,
+    "top": 4,
+    "right": 5,
+    "bottom": 4
+  },
+  "button-pressed": {
+    "left": 5,
+    "top": 4,
+    "right": 5,
+    "bottom": 4
+  },
+  "button-lit": {
+    "left": 5,
+    "top": 4,
+    "right": 5,
+    "bottom": 4
+  },
+  "master-bay": {
+    "left": 26,
+    "top": 46,
+    "right": 26,
+    "bottom": 36,
+    "top_width": 76,
+    "top_height": 50,
+    "mid_width": 76,
+    "mid_height": 32,
+    "bottom_width": 76,
+    "bottom_height": 40,
+    "lane_x_from": 16,
+    "lane_x_to": 60,
+    "label_y_from": 26,
+    "label_y_to": 36,
+    "frame_x": 28,
+    "top_overlap": 20,
+    "bottom_overlap": 24
+  },
+  "fx-bay": {
+    "left": 11,
+    "top": 11,
+    "right": 11,
+    "bottom": 11
+  },
+  "eq-graph-bezel": {
+    "left": 7,
+    "top": 6,
+    "right": 7,
+    "bottom": 6
+  },
+  "eq-slot": {
+    "left": 2,
+    "top": 3,
+    "right": 2,
+    "bottom": 3
+  }
+}

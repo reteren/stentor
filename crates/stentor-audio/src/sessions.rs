@@ -108,7 +108,7 @@ pub fn set_session_state(
     SessionVolume::open(device_id, instance_id)?.set(volume, muted)
 }
 
-fn open_device(device_id: Option<&str>) -> Result<IMMDevice, AudioError> {
+pub(crate) fn open_device(device_id: Option<&str>) -> Result<IMMDevice, AudioError> {
     // SAFETY: plain COM calls; the id string outlives them.
     unsafe {
         let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;

@@ -50,6 +50,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::get_view,
             commands::get_meters,
+            commands::get_master,
+            commands::set_master,
             commands::set_volume,
             commands::set_muted,
             commands::select_device,

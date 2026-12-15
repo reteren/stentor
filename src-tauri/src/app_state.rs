@@ -144,11 +144,6 @@ impl AppState {
         lock(&self.meters).clone()
     }
 
-    /// The color behind the page, so that resizing never shows another one.
-    pub fn window_color(&self) -> stentor_core::Color {
-        self.settings().themes.current(window::windows_is_dark()).colors.palette().ground
-    }
-
     pub fn settings_view(&self) -> SettingsView {
         let settings = self.settings();
         let dark = window::windows_is_dark();

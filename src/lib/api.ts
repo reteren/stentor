@@ -40,6 +40,15 @@ export interface Meter {
   peak: number
 }
 
+/** The device's own volume, as the Windows slider shows it. */
+export interface Master {
+  /** 0..1 */
+  volume: number
+  muted: boolean
+  /** 0..1 on the meters' dB scale */
+  peak: number
+}
+
 export type Role = 'voice' | 'quieter'
 
 export interface Ducking {
@@ -120,6 +129,9 @@ export const deleteTheme = () => invoke('delete_theme')
 
 export const setVolume = (program: string, volume: number) => invoke('set_volume', { program, volume })
 export const setMuted = (program: string, muted: boolean) => invoke('set_muted', { program, muted })
+export const getMaster = (device: string | null) => invoke<Master | null>('get_master', { device })
+export const setMaster = (device: string | null, volume: number, muted: boolean) =>
+  invoke('set_master', { device, volume, muted })
 export const selectDevice = (device: string | null) => invoke('select_device', { device })
 
 const icons = new Map<string, Promise<ImageData | null>>()
