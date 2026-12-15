@@ -126,15 +126,18 @@
   }
 
   select {
-    width: 104px;
+    width: 108px;
     height: 28px;
-    padding: 0 4px;
+    padding: 0 6px;
     font: inherit;
     font-size: 12px;
     color: var(--soft);
     background: var(--cap);
     border: 1px solid var(--cap-edge);
-    border-radius: 4px;
+    border-radius: 6px;
+    transition:
+      border-color 150ms ease,
+      color 150ms ease;
   }
 
   select.set {
@@ -158,9 +161,40 @@
   }
 
   input[type='range'] {
+    appearance: none;
     grid-column: 1 / -1;
     width: 100%;
-    margin: 6px 0 0;
-    accent-color: var(--accent);
+    height: 20px;
+    margin: 4px 0 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  input[type='range']::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--slot);
+  }
+
+  input[type='range']::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border-radius: 50%;
+    background: var(--cap);
+    border: 1px solid var(--cap-edge);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+    transition:
+      scale 140ms var(--ease-out),
+      border-color 140ms ease;
+  }
+
+  input[type='range']:hover::-webkit-slider-thumb {
+    border-color: var(--text);
+  }
+
+  input[type='range']:active::-webkit-slider-thumb {
+    scale: 1.15;
   }
 </style>

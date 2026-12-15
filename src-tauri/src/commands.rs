@@ -12,6 +12,11 @@ pub fn get_view(state: State<AppState>) -> View {
 }
 
 #[tauri::command]
+pub fn get_meters(state: State<AppState>) -> Vec<stentor_audio::MeterState> {
+    state.meters()
+}
+
+#[tauri::command]
 pub fn get_settings(state: State<AppState>) -> SettingsView {
     state.settings_view()
 }

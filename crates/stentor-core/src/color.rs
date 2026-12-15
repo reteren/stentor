@@ -16,6 +16,11 @@ impl Color {
         Self([r, g, b])
     }
 
+    /// Red, green and blue.
+    pub const fn rgb(self) -> [u8; 3] {
+        self.0
+    }
+
     /// Moved `amount` (0..=1) of the way to `other`.
     pub fn mix(self, other: Self, amount: f32) -> Self {
         let mut mixed = self.0;

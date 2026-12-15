@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use stentor_audio::{program_name, Mixer, MixerEvent, MixerState};
+use stentor_audio::{program_name, MeterState, Mixer, MixerEvent, MixerState};
 use stentor_core::{load_json, save_json, Ducking, Palette, Settings, Theme, ThemeColors};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -52,6 +52,8 @@ pub struct AppState {
     settings: Mutex<Settings>,
     mixer: Mutex<Option<Mixer>>,
     shown: Mutex<MixerState>,
+    /// The last meters, for a page that loads after they were sent.
+    meters: Mutex<Vec<MeterState>>,
     notice: Mutex<Option<String>>,
     guard: Mutex<Option<Child>>,
     /// Names the entry in the autostart.
@@ -71,6 +73,7 @@ impl AppState {
             recovery_file,
             mixer: Mutex::default(),
             shown: Mutex::default(),
+            meters: Mutex::default(),
             notice: Mutex::default(),
             guard: Mutex::default(),
             program_name: app.package_info().name.clone(),
@@ -114,6 +117,15 @@ impl AppState {
         }
     }
 
+    /// Whether the mixer reads the level meters and sends `meters` events.
+    /// Only while the window shows them: in the tray they cost for nothing (R9).
+    pub fn set_metering(&self, on: bool) {
+        if !on {
+            lock(&self.meters).clear();
+        }
+        self.with_mixer(|m| m.set_metering(on));
+    }
+
     pub fn set_notice(&self, app: &AppHandle, notice: String) {
         *lock(&self.notice) = Some(notice);
         self.send_view(app);
@@ -126,6 +138,15 @@ impl AppState {
     fn send_view(&self, app: &AppHandle) {
         // Without a window nobody listens, which is fine.
         let _ = app.emit("view", self.view());
+    }
+
+    pub fn meters(&self) -> Vec<MeterState> {
+        lock(&self.meters).clone()
+    }
+
+    /// The color behind the page, so that resizing never shows another one.
+    pub fn window_color(&self) -> stentor_core::Color {
+        self.settings().themes.current(window::windows_is_dark()).colors.palette().ground
     }
 
     pub fn settings_view(&self) -> SettingsView {
@@ -214,6 +235,11 @@ impl AppState {
                 self.send_view(app);
             }
             MixerEvent::Boosts(boosts) => self.change_settings(app, |s| s.boosts = boosts),
+            MixerEvent::Meters(meters) => {
+                // Without a window nobody listens, which is fine.
+                let _ = app.emit("meters", &meters);
+                *lock(&self.meters) = meters;
+            }
             MixerEvent::NeedsGuard(true) => {
                 // Without a guard the next start of Stentor gives the volumes back.
                 let guard = std::env::current_exe().and_then(|exe| {

@@ -5,7 +5,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use stentor_core::{Channel, Ducker, Ducking, Role, Step, BOOST_SESSION_VOLUME};
+use stentor_core::{Ballistics, Channel, Ducker, Ducking, MeterReading, Role, Step, BOOST_SESSION_VOLUME};
 use wasapi::{DeviceEnumerator, Direction};
 
 use crate::close_guard::CloseGuard;
@@ -31,6 +31,10 @@ const RETRY_AFTER: Duration = Duration::from_secs(3);
 const SAVE_AFTER: Duration = Duration::from_millis(500);
 /// Smaller differences are rounding, not somebody else's change.
 const SAME_VOLUME: f32 = 0.004;
+/// How often the level meters are read while the window shows them.
+const METER_EVERY: Duration = Duration::from_millis(33);
+/// Smaller movements of a meter are not sent.
+const SAME_METER: f32 = 0.005;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DeviceState {
@@ -54,6 +58,17 @@ pub struct ProgramState {
     pub problem: Option<String>,
 }
 
+/// Level meter of one program, as positions in 0..=1 on a dB scale.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MeterState {
+    /// Path of the exe, as in [`ProgramState::id`].
+    pub id: String,
+    /// What is heard now.
+    pub level: f32,
+    /// The marker of the recent loudest point.
+    pub peak: f32,
+}
+
 /// Everything the window shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct MixerState {
@@ -72,6 +87,8 @@ pub enum MixerEvent {
     Boosts(BTreeMap<String, f32>),
     /// Whether a crash from now on could leave a wrong volume behind.
     NeedsGuard(bool),
+    /// Level meters of the shown programs, only while metering is on.
+    Meters(Vec<MeterState>),
 }
 
 enum Command {
@@ -80,6 +97,7 @@ enum Command {
     Device(Option<String>),
     Watched(bool),
     Ducking(Ducking),
+    Metering(bool),
     Stop,
 }
 
@@ -128,6 +146,12 @@ impl Mixer {
 
     pub fn set_ducking(&self, ducking: Ducking) {
         self.send(Command::Ducking(ducking));
+    }
+
+    /// Whether the level meters are read and sent as [`MixerEvent::Meters`].
+    /// Off by default: in the tray nobody sees them.
+    pub fn set_metering(&self, on: bool) {
+        self.send(Command::Metering(on));
     }
 
     /// Ends all boosts and ducking and gives the volumes back.
@@ -262,6 +286,7 @@ struct Program {
     streams: Vec<BoostStream>,
     problem: Option<String>,
     retry_at: Option<Instant>,
+    meter: Ballistics,
 }
 
 impl Program {
@@ -278,6 +303,7 @@ impl Program {
             streams: Vec::new(),
             problem: None,
             retry_at: None,
+            meter: Ballistics::default(),
         }
     }
 
@@ -304,6 +330,28 @@ impl Program {
             .filter(|live| !live.info.muted)
             .filter_map(|live| live.control.peak().ok())
             .fold(0.0, f32::max)
+    }
+
+    /// Part of the sound that is heard: less than the volume while ducked.
+    fn level(&self) -> f32 {
+        self.channel.volume() * self.duck_now().factor
+    }
+
+    /// Moves the level meter by the sound since the last reading. The Windows
+    /// meter sees the sound before volume and mute (D-021), so they are applied
+    /// here.
+    fn read_meter(&mut self, passed: Duration) -> MeterReading {
+        let heard = if self.channel.muted() { 0.0 } else { self.level() };
+        let peak = if heard > 0.0 {
+            self.sessions
+                .iter()
+                .filter(|live| !live.info.muted)
+                .filter_map(|live| live.control.peak().ok())
+                .fold(0.0, f32::max)
+        } else {
+            0.0
+        };
+        self.meter.tick(peak * heard, passed)
     }
 
     fn end_boost(&mut self, volume: f32, recovery: &mut Recovery) {
@@ -481,7 +529,7 @@ impl Program {
             name: self.name.clone(),
             volume: self.channel.volume(),
             muted: self.channel.muted(),
-            level: self.channel.volume() * self.duck_now().factor,
+            level: self.level(),
             active: self.sessions.iter().any(|s| s.info.active),
             problem: self.problem.clone(),
         }
@@ -533,6 +581,9 @@ struct Engine {
     owners: HashMap<u32, (PathBuf, String)>,
     names: HashMap<String, String>,
     sent: Option<MixerState>,
+    metering: bool,
+    metered: Instant,
+    meters_sent: Vec<MeterState>,
 }
 
 impl Engine {
@@ -564,6 +615,9 @@ impl Engine {
             owners: HashMap::new(),
             names: HashMap::new(),
             sent: None,
+            metering: false,
+            metered: Instant::now(),
+            meters_sent: Vec::new(),
         }
     }
 
@@ -578,6 +632,9 @@ impl Engine {
             let mut wait = every.saturating_sub(refreshed.elapsed());
             if let Some(listen) = self.listen_every() {
                 wait = wait.min(listen.saturating_sub(self.listened.elapsed()));
+            }
+            if self.metering {
+                wait = wait.min(METER_EVERY.saturating_sub(self.metered.elapsed()));
             }
             let first = match commands.recv_timeout(wait) {
                 Ok(command) => Some(command),
@@ -619,6 +676,7 @@ impl Engine {
                         self.ducking = ducking.sane();
                         refresh = true;
                     }
+                    Command::Metering(on) => self.set_metering(on),
                     Command::Stop => return self.finish(),
                 }
             }
@@ -630,6 +688,9 @@ impl Engine {
                 self.apply_moved(&moved);
             }
             self.listen();
+            if self.metering && self.metered.elapsed() >= METER_EVERY {
+                self.meter();
+            }
         }
         self.finish();
     }
@@ -695,6 +756,44 @@ impl Engine {
             }
         }
         self.report();
+    }
+
+    fn set_metering(&mut self, on: bool) {
+        if on == self.metering {
+            return;
+        }
+        self.metering = on;
+        self.metered = Instant::now();
+        // The next time the meters start empty and are all sent.
+        self.meters_sent.clear();
+        for program in self.mixers.iter_mut().flat_map(|m| &mut m.programs) {
+            program.meter = Ballistics::default();
+        }
+    }
+
+    /// Reads the level meters of the shown programs and sends them if they moved.
+    fn meter(&mut self) {
+        let passed = self.metered.elapsed();
+        self.metered = Instant::now();
+        let shown = self.shown.as_ref();
+        let meters: Vec<MeterState> = self
+            .mixers
+            .iter_mut()
+            .filter(|m| Some(&m.id) == shown)
+            .flat_map(|m| &mut m.programs)
+            .map(|program| {
+                let reading = program.read_meter(passed);
+                MeterState { id: program.id.clone(), level: reading.level, peak: reading.peak }
+            })
+            .collect();
+        let changed = meters.len() != self.meters_sent.len()
+            || meters.iter().zip(&self.meters_sent).any(|(now, sent)| {
+                now.id != sent.id || moved(now.level, sent.level) || moved(now.peak, sent.peak)
+            });
+        if changed {
+            self.meters_sent = meters.clone();
+            (self.events)(MixerEvent::Meters(meters));
+        }
     }
 
     fn shown_program(&mut self, id: &str) -> Option<&mut Program> {
@@ -905,6 +1004,12 @@ impl Engine {
     }
 }
 
+/// Whether a meter moved enough to send. An empty meter is always sent, or the
+/// last small step down would leave it lit.
+fn moved(now: f32, sent: f32) -> bool {
+    (now - sent).abs() > SAME_METER || (now == 0.0) != (sent == 0.0)
+}
+
 /// Another program that plays from a process started by this one. Windows can
 /// capture only whole process trees, so a boost would take it along.
 fn other_program<'a>(
@@ -948,6 +1053,14 @@ mod tests {
             muted: false,
             active: true,
         }
+    }
+
+    #[test]
+    fn small_meter_steps_are_not_sent_but_silence_is() {
+        assert!(!moved(0.500, 0.504));
+        assert!(moved(0.500, 0.506));
+        assert!(moved(0.0, 0.003));
+        assert!(!moved(0.0, 0.0));
     }
 
     #[test]

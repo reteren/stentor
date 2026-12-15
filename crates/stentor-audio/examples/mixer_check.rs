@@ -103,6 +103,7 @@ fn main() -> Res {
                 MixerEvent::State(state) => seen.state = state,
                 MixerEvent::Boosts(boosts) => seen.boosts = boosts,
                 MixerEvent::NeedsGuard(boosting) => seen.boosting = boosting,
+                MixerEvent::Meters(_) => {}
             }
         }
     })?;

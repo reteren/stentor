@@ -135,7 +135,7 @@ const BUILT_IN: [(&str, &str, ThemeColors); 7] = [
     ("dark", "Dark", ThemeColors::DARK),
     ("dark-blue", "Dark blue", ThemeColors::hex([0x0c0e13, 0x1b1e28, 0xe9ecf4, 0x7aa2ff, 0xffb04a])),
     ("ocean", "Ocean", ThemeColors::hex([0x0c171a, 0x13262c, 0xe2f2f7, 0x3ad6d6, 0xffb04a])),
-    ("ember", "Ember", ThemeColors::hex([0x110d0b, 0x201915, 0xf5ece2, 0xffb36b, 0xff6a5e])),
+    ("ember", "Ember", ThemeColors::hex([0x110d0b, 0x201915, 0xf5ece2, 0xffb36b, 0xff4d6d])),
     ("wine", "Wine", ThemeColors::hex([0x160d10, 0x26171b, 0xf7e8ec, 0xff86a8, 0xffc24a])),
     ("paper", "Paper", ThemeColors::hex([0xf7f5f0, 0xfefcf7, 0x2a2119, 0x2f6b5e, 0xb0400e])),
 ];

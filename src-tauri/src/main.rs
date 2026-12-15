@@ -49,6 +49,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::get_view,
+            commands::get_meters,
             commands::set_volume,
             commands::set_muted,
             commands::select_device,
@@ -96,10 +97,11 @@ fn main() {
                 api.prevent_close();
                 window::hide(window.app_handle());
             }
+            // Minimizing and restoring come as a resize.
+            WindowEvent::Resized(_) => window::resized(window),
             // The Windows theme follows the mode of Windows.
             WindowEvent::ThemeChanged(_) => {
-                let app = window.app_handle();
-                app.state::<AppState>().send_settings(app);
+                window::theme_changed(window.app_handle());
             }
             _ => {}
         })

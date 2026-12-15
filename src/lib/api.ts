@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 
 export interface Device {
   id: string
@@ -28,6 +29,15 @@ export interface View {
     programs: Program[]
   }
   notice: string | null
+}
+
+/** One program's level meter, sent about 30 times a second while the mixer is open. */
+export interface Meter {
+  id: string
+  /** 0..1 on a dB scale: what is heard now. */
+  level: number
+  /** 0..1: the loudest moment of the last second or so. */
+  peak: number
 }
 
 export type Role = 'voice' | 'quieter'
@@ -81,6 +91,20 @@ export async function watchSettings(show: (settings: Settings) => void): Promise
   await listen<Settings>('settings', (event) => show(event.payload))
   show(await invoke<Settings>('get_settings'))
 }
+
+export async function watchMeters(show: (meters: Meter[]) => void): Promise<void> {
+  await listen<Meter[]>('meters', (event) => show(event.payload))
+  // Steady sound sends nothing new: start from what was sent before the page loaded.
+  show(await invoke<Meter[]>('get_meters'))
+}
+
+const win = () => getCurrentWindow()
+export const minimizeWindow = () => win().minimize()
+export const toggleMaximized = () => win().toggleMaximize()
+/** Closing only hides the mixer; Stentor stays in the tray. */
+export const closeWindow = () => win().close()
+export const isMaximized = () => win().isMaximized()
+export const watchResize = (then: () => void) => win().onResized(then)
 
 export const openSettings = (open: boolean) => invoke('open_settings', { open })
 export const setDefaultDevice = (device: string | null) => invoke('set_default_device', { device })

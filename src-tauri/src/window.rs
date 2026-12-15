@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::time::Duration;
 
 use tauri::webview::PageLoadEvent;
+use tauri::window::Color;
 use tauri::{AppHandle, Manager, Theme, WebviewWindow, WebviewWindowBuilder};
 use windows_registry::CURRENT_USER;
 
@@ -17,7 +18,9 @@ static CHANGES: AtomicU64 = AtomicU64::new(0);
 
 pub fn show(app: &AppHandle) {
     CHANGES.fetch_add(1, SeqCst);
-    app.state::<AppState>().with_mixer(|m| m.set_watched(true));
+    let state = app.state::<AppState>();
+    state.with_mixer(|m| m.set_watched(true));
+    state.set_metering(true);
     if let Some(window) = app.get_webview_window(LABEL) {
         present(&window);
         return;
@@ -34,6 +37,8 @@ pub fn show(app: &AppHandle) {
         let built = WebviewWindowBuilder::from_config(&app, &config).and_then(|builder| {
             builder
                 .theme(title_bar(&app))
+                // Resizing paints the new edge before the page does: in its color.
+                .background_color(window_color(&app))
                 .initialization_script(format!("window.startSettings = {settings}"))
                 // Shown only when there is something to see: no white flash.
                 .on_page_load(|window, payload| {
@@ -58,6 +63,7 @@ pub fn hide(app: &AppHandle) {
         m.select_device(device);
         m.set_watched(false);
     });
+    state.set_metering(false);
     state.set_settings_open(app, false);
     state.send_settings(app);
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -72,6 +78,16 @@ pub fn hide(app: &AppHandle) {
             }
         }
     });
+}
+
+/// A minimized window shows no meters, so they stop.
+pub fn resized(window: &tauri::Window) {
+    let state = window.state::<AppState>();
+    if window.is_minimized().unwrap_or(false) {
+        state.set_metering(false);
+    } else if window.is_visible().unwrap_or(false) {
+        state.set_metering(true);
+    }
 }
 
 /// Hides the mixer when it is in front, otherwise brings it there.
@@ -90,6 +106,7 @@ pub fn toggle(app: &AppHandle) {
 pub fn theme_changed(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.set_theme(title_bar(app));
+        let _ = window.set_background_color(Some(window_color(app)));
     }
     app.state::<AppState>().send_settings(app);
 }
@@ -112,6 +129,11 @@ fn title_bar(app: &AppHandle) -> Option<Theme> {
     } else {
         Some(Theme::Light)
     }
+}
+
+fn window_color(app: &AppHandle) -> Color {
+    let [r, g, b] = app.state::<AppState>().window_color().rgb();
+    Color(r, g, b, 255)
 }
 
 fn present(window: &WebviewWindow) {

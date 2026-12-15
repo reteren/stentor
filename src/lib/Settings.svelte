@@ -175,45 +175,37 @@
 
 <style>
   aside {
-    flex: 0 0 320px;
+    flex: 1;
     box-sizing: border-box;
     overflow-y: auto;
-    padding: 16px 18px 20px;
+    padding: 18px 18px 22px;
     background: var(--panel);
     color: var(--text);
-    border-top: 1px solid var(--line);
-    border-left: 1px solid var(--line);
-  }
-
-  /* No room for the faders beside it. */
-  @media (max-width: 640px) {
-    aside {
-      flex: 1;
-      border-left: 0;
-    }
+    border-radius: 12px;
   }
 
   aside :global(section + section) {
-    margin-top: 28px;
+    margin-top: 30px;
   }
 
   aside :global(h2) {
-    margin: 0 0 12px;
-    font-size: 16px;
+    margin: 0 0 14px;
+    font-size: 15px;
     font-weight: 600;
+    letter-spacing: -0.01em;
   }
 
   aside :global(label),
   .label {
     display: block;
-    margin-bottom: 5px;
+    margin-bottom: 6px;
     font-size: 13px;
   }
 
   aside :global(p) {
-    margin: 6px 0 0;
+    margin: 7px 0 0;
     font-size: 12px;
-    line-height: 16px;
+    line-height: 17px;
     color: var(--soft);
   }
 
@@ -222,32 +214,81 @@
   }
 
   aside .label {
-    margin-top: 16px;
+    margin-top: 18px;
   }
 
   .hotkey {
     width: 100%;
+    height: 32px;
     text-align: left;
     padding: 0 10px;
+    font: 13px var(--digits);
   }
 
   .hotkey.recording {
     border-color: var(--cap-accent);
     box-shadow: inset 0 0 0 1px var(--cap-accent);
+    animation: listen 1.2s ease-in-out infinite alternate;
   }
 
+  @keyframes listen {
+    to {
+      border-color: var(--cap-edge);
+      box-shadow: inset 0 0 0 1px transparent;
+    }
+  }
+
+  /* Checkboxes are switches: they act at once, like a switch does. */
   aside :global(.check) {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin: 16px 0 0;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 18px 0 0;
+    cursor: pointer;
   }
 
-  aside :global(input[type='checkbox']) {
-    width: 18px;
-    height: 18px;
+  aside :global(.check input) {
+    appearance: none;
+    order: 2;
+    flex: none;
+    position: relative;
+    width: 36px;
+    height: 20px;
     margin: 0;
-    accent-color: var(--accent);
+    background: var(--slot);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background-color 200ms ease;
+  }
+
+  aside :global(.check input::after) {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--cap);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+    transition: translate 220ms var(--ease-out);
+  }
+
+  aside :global(.check input:checked) {
+    background: var(--accent);
+  }
+
+  aside :global(.check input:checked::after) {
+    translate: 16px 0;
+  }
+
+  aside :global(.check input:active::after) {
+    width: 17px;
+  }
+
+  aside :global(.check input:checked:active::after) {
+    translate: 13px 0;
   }
 
   .themes {
@@ -259,19 +300,27 @@
   aside .theme {
     position: relative;
     margin: 0;
-    padding: 6px;
+    padding: 7px;
     min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: 8px;
+    background: var(--hover-panel);
+    box-shadow: inset 0 0 0 1px transparent;
+    cursor: pointer;
+    transition:
+      box-shadow 160ms ease,
+      transform 140ms var(--ease-out);
   }
 
   aside .theme:hover {
-    border-color: var(--cap-edge);
+    box-shadow: inset 0 0 0 1px var(--cap-edge);
+  }
+
+  aside .theme:active {
+    transform: scale(0.97);
   }
 
   aside .theme.chosen {
-    border-color: var(--text);
-    box-shadow: inset 0 0 0 1px var(--text);
+    box-shadow: inset 0 0 0 2px var(--text);
   }
 
   .theme:has(:focus-visible) {
@@ -286,8 +335,9 @@
 
   .swatch {
     display: flex;
-    height: 18px;
-    border: 1px solid var(--cap-edge);
+    height: 22px;
+    overflow: hidden;
+    border-radius: 4px;
   }
 
   .swatch i {
@@ -296,7 +346,7 @@
 
   .name {
     display: block;
-    margin-top: 5px;
+    margin-top: 6px;
     font-size: 12px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -304,7 +354,7 @@
   }
 
   .colors {
-    margin: 16px 0 10px;
+    margin: 18px 0 10px;
   }
 
   aside .color {
@@ -312,21 +362,31 @@
     align-items: center;
     justify-content: space-between;
     margin: 0;
-    height: 34px;
+    height: 36px;
   }
 
   input[type='color'] {
     width: 56px;
     height: 26px;
-    padding: 2px;
-    background: var(--cap);
-    border: 1px solid var(--cap-edge);
-    border-radius: 4px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: transform 140ms var(--ease-out);
   }
 
-  input[type='color']:hover,
-  input[type='text']:hover {
-    border-color: var(--text);
+  input[type='color']::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+
+  input[type='color']::-webkit-color-swatch {
+    border: 1px solid var(--cap-edge);
+    border-radius: 6px;
+  }
+
+  input[type='color']:hover {
+    transform: scale(1.05);
   }
 
   .own {
@@ -345,7 +405,11 @@
     color: var(--cap-text);
     background: var(--cap);
     border: 1px solid var(--cap-edge);
-    border-radius: 4px;
+    border-radius: 6px;
     user-select: text;
+  }
+
+  input[type='text']:hover {
+    border-color: var(--text);
   }
 </style>
