@@ -210,6 +210,15 @@ impl Raster {
     }
 
     /// CSS `filter: grayscale(1)` and `opacity`.
+    /// CSS `filter: brightness(k)`: every channel times `k`, alpha kept.
+    pub fn brightness(&mut self, k: f32) {
+        for p in &mut self.px {
+            for c in &mut p[..3] {
+                *c = (f32::from(*c) * k).round().min(255.) as u8;
+            }
+        }
+    }
+
     pub fn gray(&mut self, opacity: f32) {
         for p in &mut self.px {
             let [r, g, b, a] = p.map(f32::from);

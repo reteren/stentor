@@ -18,6 +18,8 @@ pub enum Art {
     Tile { name: &'static str, tile: (i32, i32), at: (i32, i32), repeat: (bool, bool) },
     /// The whole bitmap stretched over the box.
     Stretch(&'static str),
+    /// The same, under CSS `filter: brightness(1.3)`, as a title button under the hand.
+    Bright(&'static str),
     /// One part of a bitmap stretched over the box, like a frame of the knob strip.
     Part(&'static str, Part),
     /// A program's icon at skin size, stretched over the box; dimmed and gray while it is quiet.
@@ -29,6 +31,9 @@ pub enum Art {
     /// value before clamping, and whether the equalizer is on.
     Graph { rows: Vec<i32>, first: i32, on: bool },
 }
+
+/// The title buttons' `brightness()` under the hand.
+pub const BRIGHT: f32 = 1.3;
 
 /// How far the selected strip's glow reaches past it.
 pub const GLOW: f32 = 6.;
@@ -53,6 +58,11 @@ impl Art {
             Self::Stretch(name) => {
                 let bitmap = skin.bitmap(name);
                 raster.draw(bitmap, Part::whole(bitmap), all);
+            }
+            Self::Bright(name) => {
+                let bitmap = skin.bitmap(name);
+                raster.draw(bitmap, Part::whole(bitmap), all);
+                raster.brightness(BRIGHT);
             }
             Self::Part(name, part) => raster.draw(skin.bitmap(name), part, all),
             Self::Icon(ref id, quiet) => {

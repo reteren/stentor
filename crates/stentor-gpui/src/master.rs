@@ -6,6 +6,7 @@ use gpui_kit::{
 
 use crate::art::{art, Art};
 use crate::channel::{lcd, level_meter, skin_button, slot};
+use crate::hand::Target;
 use crate::skin::Skin;
 use crate::ui::text;
 use crate::view::Stentor;
@@ -17,7 +18,7 @@ const BELOW: f32 = 270. + 10. + 56. + 8.;
 /// the bay's last hoses: so the bay reaches 56 px below the mixer.
 pub fn bay(this: &Stentor, skin: &Skin, low: bool, cx: &mut Context<Stentor>) -> impl IntoElement {
     let master = this.model.master;
-    let volume = master.map_or(0., |m| m.volume);
+    let volume = this.shown_volume(&Target::Master);
     let muted = master.is_some_and(|m| m.muted);
     let peak = if muted { 0. } else { master.map_or(0., |m| m.peak) };
     let tile = |name, h, repeat| Art::Tile { name, tile: (152, h), at: (0, 0), repeat: (true, repeat) };
@@ -56,7 +57,7 @@ pub fn bay(this: &Stentor, skin: &Skin, low: bool, cx: &mut Context<Stentor>) ->
                         .flex_row_reverse()
                         .gap(px(12.))
                         .child(level_meter(peak, None, led))
-                        .child(slot(volume)),
+                        .child(slot(this, Target::Master, volume, cx)),
                 )
                 .child(lcd(
                     format!("{percent}%"),
@@ -66,6 +67,7 @@ pub fn bay(this: &Stentor, skin: &Skin, low: bool, cx: &mut Context<Stentor>) ->
                 .child(
                     skin_button("MUTE", if muted { "button-lit" } else { "button" }, muted, skin)
                         .id("master-mute")
+                        .active(|s| s.top(px(2.)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(m) = this.model.master {
                                 this.backend.set_master(&mut this.model, m.volume, !m.muted);

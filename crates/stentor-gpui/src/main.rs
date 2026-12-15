@@ -12,6 +12,7 @@ mod channel;
 mod demo;
 mod effects;
 mod glyph;
+mod hand;
 mod label;
 mod master;
 mod model;

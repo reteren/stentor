@@ -2,11 +2,13 @@
 
 use gpui_kit::{
     canvas, div, fill, point, prelude::FluentBuilder, px, size, Bounds, Context, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Rgba, StatefulInteractiveElement, Styled, Window,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Rgba, ScrollEvent,
+    StatefulInteractiveElement, Styled, Window,
 };
 use stentor_audio::{MeterState, ProgramState};
 
 use crate::art::{art, paint_art, Art, GLOW};
+use crate::hand::Target;
 use crate::skin::Skin;
 use crate::ui::{framed, rgba, text, Pad};
 use crate::view::Stentor;
@@ -40,6 +42,12 @@ pub fn channels(this: &Stentor, skin: &Skin, cx: &mut Context<Stentor>) -> impl 
         .pb(px(4.))
         .overflow_x_scroll()
         .track_scroll(&this.channels)
+        .when(this.hand.panning(), |row| row.cursor_grabbing())
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, e: &MouseDownEvent, _, _| this.pan_down(e.position)),
+        )
+        .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.channels_wheel(e, cx)))
         .when_some(empty, |row, (first, second)| {
             row.child(
                 div()
@@ -51,7 +59,7 @@ pub fn channels(this: &Stentor, skin: &Skin, cx: &mut Context<Stentor>) -> impl 
         })
         .children(programs.iter().map(|p| {
             let meter = this.model.meters.get(&p.id);
-            strip(p, meter, selected.as_deref() == Some(&p.id), skin, cx)
+            strip(this, p, meter, selected.as_deref() == Some(&p.id), skin, cx)
         }));
     let content = programs.len() as f32 * (STRIP + GAP) - GAP + 2. * SIDE;
     let handle = this.channels.clone();
@@ -121,13 +129,16 @@ fn scrollbar(handle: gpui_kit::ScrollHandle, content: f32, skin: &Skin) -> impl 
 }
 
 fn strip(
+    this: &Stentor,
     p: &ProgramState,
     meter: Option<&MeterState>,
     selected: bool,
     skin: &Skin,
     cx: &mut Context<Stentor>,
 ) -> impl IntoElement {
-    let percent = (p.volume * 100.).round() as i32;
+    let target = Target::Program(p.id.clone());
+    let volume = this.shown_volume(&target);
+    let percent = (volume * 100.).round() as i32;
     let playing = meter.map_or(p.active, |m| m.peak > 0.02);
     let quieter = p.level < p.volume * 0.98;
     let name_color = if playing { skin.color("text") } else { skin.color("skin-soft") };
@@ -139,8 +150,10 @@ fn strip(
         skin.color("lcd-text")
     };
     let id = p.id.clone();
+    let chosen = p.id.clone();
     div()
         .id(gpui_kit::SharedString::from(format!("strip-{}", p.id)))
+        .on_click(cx.listener(move |this, _, _, cx| this.choose(&chosen.clone(), cx)))
         .relative()
         .flex_none()
         .w(px(STRIP))
@@ -179,7 +192,7 @@ fn strip(
                         .justify_center()
                         .child(art(Art::Icon(p.id.clone(), !playing)).w(px(32.)).h(px(32.))),
                 )
-                .child(fader(p.volume, meter, p.muted, skin))
+                .child(fader(this, target, volume, meter, p.muted, skin, cx))
                 .child(lcd(format!("{percent}%"), lcd_color, p.muted))
                 .child(
                     text("QUIETER", 8., 8., skin.color("skin-soft"))
@@ -191,6 +204,8 @@ fn strip(
                 .child(
                     skin_button("MUTE", if p.muted { "button-lit" } else { "button" }, p.muted, skin)
                         .id(gpui_kit::SharedString::from(format!("mute-{}", p.id)))
+                        .active(|s| s.top(px(2.)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             let muted = this
@@ -208,7 +223,15 @@ fn strip(
 }
 
 /// The fader with its 100 % scale and the level meter beside it.
-fn fader(volume: f32, meter: Option<&MeterState>, muted: bool, skin: &Skin) -> impl IntoElement {
+fn fader(
+    this: &Stentor,
+    target: Target,
+    volume: f32,
+    meter: Option<&MeterState>,
+    muted: bool,
+    skin: &Skin,
+    cx: &mut Context<Stentor>,
+) -> impl IntoElement {
     let led = (skin.color("led"), skin.color("led-off"));
     let led = if muted { (rgba(0x6a5a58), rgba(0x2a1a1a)) } else { led };
     let unity = skin.color("text");
@@ -254,36 +277,70 @@ fn fader(volume: f32, meter: Option<&MeterState>, muted: bool, skin: &Skin) -> i
             .w(px(4.)),
         )
         .child(level_meter(level, peak, led))
-        .child(slot(volume / 2.))
+        .child(slot(this, target, volume / 2., cx))
         .child(div().w(px(4.)))
 }
 
 /// A fader slot with its cap; `part` is 0 at the bottom and 1 at the top. The cap is wider than the slot.
-pub fn slot(part: f32) -> impl IntoElement {
-    framed("fader-slot", "fader-slot", Pad::NONE).w(px(24.)).child(
-        canvas(
-            |_, _, _| {},
-            move |b: Bounds<Pixels>, (), window: &mut Window, cx| {
-                // The cap moves in the slot's inside, centred on its point.
-                let (x, y, w, h) = (
-                    f32::from(b.origin.x) + 8.,
-                    f32::from(b.origin.y) + 8.,
-                    f32::from(b.size.width) - 16.,
-                    f32::from(b.size.height) - 16.,
-                );
-                let (cx_, cy) = (x + w / 2., y + (1. - part) * h);
-                let cap = Bounds::new(
-                    point(px((cx_ - 28.).round()), px((cy - 16.).round())),
-                    size(px(56.), px(32.)),
-                );
-                paint_art(&Art::Stretch("fader-cap"), cap, window, cx);
-            },
+/// It takes the hand: drag, wheel, keys once focused, and a double click.
+pub fn slot(this: &Stentor, target: Target, part: f32, cx: &mut Context<Stentor>) -> impl IntoElement {
+    let boxes = this.hand.boxes.clone();
+    let key = target.clone();
+    let focus = this.hand.focus_handle(&target);
+    let name = target.element_id();
+    let (down, wheel, keys) = (target.clone(), target.clone(), target);
+    framed("fader-slot", "fader-slot", Pad::NONE)
+        .id(name)
+        .w(px(24.))
+        .when_some(focus, |slot, focus| slot.track_focus(&focus))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if e.click_count == 2 {
+                    this.fader_double_click(down.clone(), cx);
+                } else {
+                    this.fader_down(down.clone(), e.position, window, cx);
+                }
+            }),
         )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full(),
-    )
+        .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+            if this.fader_wheel(wheel.clone(), e, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+            if this.fader_key(keys.clone(), e, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |b: Bounds<Pixels>, (), window: &mut Window, cx| {
+                    // The cap moves in the slot's inside, centred on its point.
+                    let (x, y, w, h) = (
+                        f32::from(b.origin.x) + 8.,
+                        f32::from(b.origin.y) + 8.,
+                        f32::from(b.size.width) - 16.,
+                        f32::from(b.size.height) - 16.,
+                    );
+                    boxes
+                        .borrow_mut()
+                        .insert(key.clone(), Bounds::new(point(px(x), px(y)), size(px(w), px(h))));
+                    let (cx_, cy) = (x + w / 2., y + (1. - part) * h);
+                    let cap = Bounds::new(
+                        point(px((cx_ - 28.).round()), px((cy - 16.).round())),
+                        size(px(56.), px(32.)),
+                    );
+                    paint_art(&Art::Stretch("fader-cap"), cap, window, cx);
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
 }
 
 /// The level meter: lit segments from the bottom, and the peak's marker.

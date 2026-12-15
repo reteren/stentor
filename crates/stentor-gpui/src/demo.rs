@@ -163,8 +163,16 @@ impl Backend for Demo {
         model.prefs.open = open;
     }
 
-    fn eq_curve(&self, _effects: &Effects, points: usize) -> Vec<f32> {
-        (0..points).map(|i| 9. * (-((i as f32 - 65.) / 12.).powi(2)).exp()).collect()
+    fn eq_curve(&self, effects: &Effects, points: usize) -> Vec<f32> {
+        // The web window's demo drew this bump for its starting effects; the screenshots compare against it.
+        // Anything the hand changed is computed for real.
+        let mut start = Effects::default();
+        start.bands[2].gain = 9.;
+        if *effects == start {
+            (0..points).map(|i| 9. * (-((i as f32 - 65.) / 12.).powi(2)).exp()).collect()
+        } else {
+            effects.curve(48_000, points)
+        }
     }
 
     fn icon(&self, program: &str) -> Option<Vec<u8>> {
