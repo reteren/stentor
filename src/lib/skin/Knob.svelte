@@ -165,8 +165,13 @@
     line-height: 14px;
   }
 
+  /* Small knobs stand close together: only the value, no scale ends. */
   .small .ends {
-    width: calc(var(--size) + 28px);
+    justify-content: center;
+  }
+
+  .small .ends span {
+    display: none;
   }
 
   .ends b {

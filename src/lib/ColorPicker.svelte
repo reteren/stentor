@@ -113,7 +113,7 @@
 <section>
   <h2>Color</h2>
   <div
-    class="field"
+    class="shade"
     bind:this={field}
     style:--hue={at.h}
     role="slider"
@@ -144,7 +144,7 @@
   <div class="row">
     <i class="sample" style:background={shown}></i>
     <input
-      class="hex"
+      class="hex field"
       aria-label="Hex color"
       maxlength="7"
       spellcheck="false"
@@ -159,17 +159,25 @@
 </section>
 
 <style>
-  .field {
+  /* Both pickers sit in a steel rim. */
+  .shade,
+  .hue,
+  .sample {
+    box-shadow:
+      0 0 0 2px #10110f,
+      0 0 0 4px #4e4a46;
+  }
+
+  .shade {
     position: relative;
     height: 132px;
     background:
       linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(var(--hue) 100% 50%));
-    box-shadow: 0 0 0 2px var(--slot);
     cursor: crosshair;
     touch-action: none;
   }
 
-  .field i {
+  .shade i {
     position: absolute;
     width: 8px;
     height: 8px;
@@ -180,29 +188,20 @@
     pointer-events: none;
   }
 
-  .field:focus-visible,
-  .hue:focus-visible,
-  .hex:focus-visible,
-  button:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 3px;
-  }
-
   .hue {
     appearance: none;
     display: block;
     width: 100%;
     height: 16px;
-    margin: 14px 0;
+    margin: 18px 0;
     background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
-    box-shadow: 0 0 0 2px var(--slot);
     cursor: pointer;
   }
 
   .hue::-webkit-slider-thumb {
     appearance: none;
     width: 8px;
-    height: 20px;
+    height: 22px;
     background: #fff;
     box-shadow: 0 0 0 2px #000;
   }
@@ -210,45 +209,21 @@
   .row {
     display: flex;
     gap: 8px;
+    align-items: center;
   }
 
   .sample {
     flex: none;
-    width: 32px;
-    box-shadow: inset 0 0 0 2px var(--slot);
+    width: 24px;
+    height: 24px;
+    margin: 0 4px;
   }
 
-  .hex,
-  button {
-    height: 32px;
-    box-sizing: border-box;
-    font: 13px var(--digits);
-    color: var(--cap-text);
-    background: var(--cap);
-    border: 1px solid var(--cap-edge);
-    border-radius: 6px;
-  }
-
-  .hex {
+  .hex.field {
     flex: 1;
     min-width: 0;
-    padding: 0 10px;
-    text-transform: uppercase;
+    box-shadow: none;
     user-select: text;
-  }
-
-  button {
-    padding: 0 12px;
-    cursor: pointer;
-  }
-
-  .hex:hover,
-  button:hover:enabled {
-    border-color: var(--text);
-  }
-
-  button:disabled {
-    color: var(--off-text);
-    cursor: default;
+    cursor: text;
   }
 </style>

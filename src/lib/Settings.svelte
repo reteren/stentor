@@ -11,6 +11,7 @@
   import ColorPicker from './ColorPicker.svelte'
   import DeviceSelect from './DeviceSelect.svelte'
   import DuckingSettings from './DuckingSettings.svelte'
+  import { url } from './skin/skin.svelte'
 
   let { settings, devices, programs }: { settings: Settings; devices: Device[]; programs: Program[] } = $props()
 
@@ -31,7 +32,15 @@
   }
 </script>
 
-<aside aria-label="Settings">
+<!-- The skin's bitmaps reach the CSS below as variables: they change with the main color. -->
+<aside
+  aria-label="Settings"
+  style:--plate={url('settings-plate')}
+  style:--lcd={url('lcd-bezel')}
+  style:--button={url('button')}
+  style:--button-hover={url('button-hover')}
+  style:--lit={url('button-lit')}
+>
   <section>
     <h2>General</h2>
 
@@ -42,7 +51,7 @@
     <span class="label" id="hotkey-label">Hotkey</span>
     <button
       type="button"
-      class="hotkey"
+      class="hotkey field"
       class:recording={settings.recording}
       aria-labelledby="hotkey-label hotkey"
       id="hotkey"
@@ -79,35 +88,40 @@
     flex: 1;
     box-sizing: border-box;
     overflow-y: auto;
-    padding: 18px 18px 22px;
-    background: var(--panel);
+    padding: 16px 16px 22px;
+    /* The red plate of the bays, in the main color. */
+    background: var(--plate) 0 0 / 256px 208px;
+    image-rendering: pixelated;
     color: var(--text);
-    border-radius: 12px;
+    font-size: 13px;
   }
 
   aside :global(section + section) {
-    margin-top: 30px;
+    margin-top: 28px;
   }
 
   aside :global(h2) {
     margin: 0 0 14px;
-    font-size: 15px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+    padding-bottom: 6px;
+    border-bottom: 2px solid #10110f;
+    font-size: 16px;
+    font-weight: normal;
+    line-height: 16px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
   }
 
   aside :global(label),
   .label {
     display: block;
     margin-bottom: 6px;
-    font-size: 13px;
   }
 
   aside :global(p) {
     margin: 7px 0 0;
     font-size: 12px;
     line-height: 17px;
-    color: var(--soft);
+    color: var(--skin-soft);
   }
 
   aside .problem {
@@ -118,36 +132,79 @@
     margin-top: 18px;
   }
 
-  .hotkey {
-    width: 100%;
+  /* Lists and text fields are small LCDs, like the device list in the title. */
+  aside :global(select),
+  aside :global(.field) {
+    appearance: none;
+    box-sizing: border-box;
     height: 32px;
-    text-align: left;
-    padding: 0 10px;
-    font: 13px var(--digits);
-    color: var(--cap-text);
-    background: var(--cap);
-    border: 1px solid var(--cap-edge);
-    border-radius: 6px;
+    padding: 0 4px;
+    border-style: solid;
+    border-width: 6px 8px;
+    border-image: var(--lcd) 3 4 3 4 fill round;
+    border-radius: 0;
+    background: none;
+    outline: none;
+    font: 13px/14px var(--pixel-font);
+    color: var(--lcd-text);
+    text-transform: uppercase;
+    cursor: pointer;
   }
 
-  .hotkey:hover {
-    border-color: var(--text);
+  aside :global(option) {
+    background: var(--list);
+    color: var(--hot-text);
+  }
+
+  aside :global(button:not(.field)) {
+    box-sizing: border-box;
+    height: 30px;
+    padding: 0 6px;
+    border-style: solid;
+    border-width: 8px 10px;
+    border-image: var(--button) 4 5 4 5 fill round;
+    border-radius: 0;
+    background: none;
+    font: 13px/10px var(--pixel-font);
+    color: var(--button-text);
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  aside :global(button:not(.field):hover:enabled) {
+    border-image-source: var(--button-hover);
+  }
+
+  aside :global(button:not(.field):active:enabled) {
+    translate: 0 2px;
+  }
+
+  aside :global(button:disabled) {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  aside :global(:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .hotkey {
+    width: 100%;
+    text-align: left;
   }
 
   .hotkey.recording {
-    border-color: var(--cap-accent);
-    box-shadow: inset 0 0 0 1px var(--cap-accent);
-    animation: listen 1.2s ease-in-out infinite alternate;
+    animation: listen 0.6s steps(2) infinite;
   }
 
   @keyframes listen {
     to {
-      border-color: var(--cap-edge);
-      box-shadow: inset 0 0 0 1px transparent;
+      color: transparent;
     }
   }
 
-  /* Checkboxes are switches: they act at once, like a switch does. */
+  /* Switches are lit buttons, like ON over the equalizer. */
   aside :global(.check) {
     display: flex;
     align-items: center;
@@ -161,42 +218,64 @@
     appearance: none;
     order: 2;
     flex: none;
-    position: relative;
-    width: 36px;
-    height: 20px;
+    box-sizing: border-box;
+    width: 58px;
+    height: 26px;
     margin: 0;
-    background: var(--slot);
-    border-radius: 10px;
+    border-style: solid;
+    border-width: 8px 10px;
+    border-image: var(--button) 4 5 4 5 fill round;
     cursor: pointer;
-    transition: background-color 200ms ease;
-  }
-
-  aside :global(.check input::after) {
-    content: '';
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--cap);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
-    transition: translate 220ms var(--ease-out);
   }
 
   aside :global(.check input:checked) {
-    background: var(--accent);
+    border-image-source: var(--lit);
+  }
+
+  aside :global(.check input::after) {
+    content: 'OFF';
+    display: block;
+    font: 13px/10px var(--pixel-font);
+    text-align: center;
+    color: var(--button-text);
   }
 
   aside :global(.check input:checked::after) {
-    translate: 16px 0;
+    content: 'ON';
+    color: var(--text);
   }
 
-  aside :global(.check input:active::after) {
-    width: 17px;
+  /* Sliders: a groove and a steel cap with the light in it, like the faders. */
+  aside :global(input[type='range']:not(.hue)) {
+    appearance: none;
+    height: 20px;
+    margin: 4px 0 0;
+    background: transparent;
+    cursor: pointer;
   }
 
-  aside :global(.check input:checked:active::after) {
-    translate: 13px 0;
+  aside :global(input[type='range']::-webkit-slider-runnable-track) {
+    height: 8px;
+    border-radius: 0;
+    background: var(--track);
+    box-shadow:
+      inset 2px 2px 0 var(--track-dark),
+      inset -2px -2px 0 var(--track-light);
+  }
+
+  aside :global(input[type='range']::-webkit-slider-thumb) {
+    appearance: none;
+    width: 12px;
+    height: 20px;
+    margin-top: -6px;
+    border: 0;
+    border-radius: 0;
+    background:
+      linear-gradient(var(--accent), var(--accent)) center / 4px 8px no-repeat,
+      #87827d;
+    box-shadow:
+      inset 2px 2px 0 #d3cfcb,
+      inset -2px -2px 0 #3d3a37,
+      0 0 0 2px #10110f;
   }
 </style>

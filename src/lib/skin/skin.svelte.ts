@@ -27,6 +27,8 @@ const COLORED = [
   ...['tl', 'tr', 'bl', 'br'].map((corner) => `frame-corner-${corner}`),
   ...['top', 'bottom', 'left', 'right'].map((side) => `frame-edge-${side}`),
   ...['top', 'mid', 'bottom'].map((part) => `master-bay-${part}`),
+  'settings-frame',
+  'settings-plate',
 ]
 
 /** Addresses of the recolored bitmaps; none while the skin is as drawn. */

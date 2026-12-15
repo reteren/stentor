@@ -103,14 +103,14 @@
         {#if ducking.roles[program.id] === 'voice'}
           {@const voice = { ...FLAT, ...shown.voices[program.id] }}
           <li class="knobs">
-            <Knob label="QUIET" size={40} frames={64} value={voice.quiet} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(quiet) => setVoice(program.id, { quiet })} />
-            <Knob label="LOUD" size={40} frames={64} value={voice.loud} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(loud) => setVoice(program.id, { loud })} />
-            <Knob label="LIFT DB" size={40} frames={64} value={voice.lift_db} min={0} max={18} step={1} ends={['0', '18']} text={(v) => (v ? `+${v}` : 'OFF')} change={(lift_db) => setVoice(program.id, { lift_db })} />
+            <Knob label="QUIET" size={32} frames={64} value={voice.quiet} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(quiet) => setVoice(program.id, { quiet })} />
+            <Knob label="LOUD" size={32} frames={64} value={voice.loud} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(loud) => setVoice(program.id, { loud })} />
+            <Knob label="LIFT DB" size={32} frames={64} value={voice.lift_db} min={0} max={18} step={1} ends={['0', '18']} text={(v) => (v ? `+${v}` : 'OFF')} change={(lift_db) => setVoice(program.id, { lift_db })} />
           </li>
           <li class="hint">Quiet and loud: how much this voice lowers the others. Lift: its own quiet words get louder.</li>
         {:else if ducking.roles[program.id] === 'quieter'}
-          <li class="knobs">
-            <Knob label="STRENGTH" size={40} frames={64} value={shown.strengths[program.id] ?? 1} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(strength) => setStrength(program.id, strength)} />
+          <li class="knobs one">
+            <Knob label="STRENGTH" size={32} frames={64} value={shown.strengths[program.id] ?? 1} min={0} max={1} step={0.05} ends={['0', '100']} text={percent} change={(strength) => setStrength(program.id, strength)} />
           </li>
         {/if}
       {:else}
@@ -144,7 +144,7 @@
   }
 
   ul {
-    margin: 12px 0 18px;
+    margin: 14px 0 18px;
     padding: 0;
     list-style: none;
   }
@@ -153,12 +153,12 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 34px;
-    font-size: 13px;
+    min-height: 36px;
   }
 
   ul li > label {
     flex: 1;
+    min-width: 0;
     margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -166,41 +166,31 @@
   }
 
   select {
-    width: 108px;
-    height: 28px;
-    padding: 0 6px;
-    font: inherit;
-    font-size: 12px;
-    color: var(--soft);
-    background: var(--cap);
-    border: 1px solid var(--cap-edge);
-    border-radius: 6px;
-    transition:
-      border-color 150ms ease,
-      color 150ms ease;
+    flex: none;
+    width: 116px;
   }
 
-  select.set {
-    color: var(--cap-text);
-    border-color: var(--text);
+  select:not(.set) {
+    color: var(--skin-soft);
   }
 
-  select:hover {
-    border-color: var(--text);
-  }
-
+  /* The knobs of one program, under its name. */
   li.knobs {
-    height: auto;
-    justify-content: space-around;
-    padding: 6px 0 10px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    justify-items: center;
+    padding: 6px 0 8px;
+  }
+
+  li.knobs.one {
+    grid-template-columns: 1fr;
   }
 
   li.hint {
-    height: auto;
-    margin: -4px 0 12px;
+    margin: -2px 0 12px;
     font-size: 12px;
     line-height: 17px;
-    color: var(--soft);
+    color: var(--skin-soft);
   }
 
   .slider {
@@ -210,45 +200,11 @@
   }
 
   .value {
-    font-family: var(--digits);
-    font-variant-numeric: tabular-nums;
+    color: var(--lcd-text);
   }
 
   input[type='range'] {
-    appearance: none;
     grid-column: 1 / -1;
     width: 100%;
-    height: 20px;
-    margin: 4px 0 0;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  input[type='range']::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
-    background: var(--slot);
-  }
-
-  input[type='range']::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    margin-top: -6px;
-    border-radius: 50%;
-    background: var(--cap);
-    border: 1px solid var(--cap-edge);
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
-    transition:
-      scale 140ms var(--ease-out),
-      border-color 140ms ease;
-  }
-
-  input[type='range']:hover::-webkit-slider-thumb {
-    border-color: var(--text);
-  }
-
-  input[type='range']:active::-webkit-slider-thumb {
-    scale: 1.15;
   }
 </style>

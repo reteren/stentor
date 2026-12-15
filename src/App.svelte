@@ -274,7 +274,7 @@
   </div>
 
   {#if settings.open}
-    <div class="drawer" id="settings" data-tauri-drag-region="false" in:fly={{ x: travel(32), duration: 260, easing: quintOut }} out:fly={{ x: travel(32), duration: 160 }}>
+    <div class="drawer" id="settings" style={nine('settings-frame')} data-tauri-drag-region="false" in:fly={{ x: travel(32), duration: 260, easing: quintOut }} out:fly={{ x: travel(32), duration: 160 }}>
       <Settings {settings} devices={mixer?.devices ?? []} programs={programs} />
     </div>
   {/if}
@@ -676,8 +676,9 @@
     bottom: 56px;
     z-index: 5;
     display: flex;
-    width: min(340px, calc(100% - 112px));
-    box-shadow: 0 0 0 2px var(--cap-edge), 0 12px 32px rgb(0 0 0 / 0.6);
+    width: min(380px, calc(100% - 112px));
+    /* A thin length of the frame's pipe around it. */
+    filter: drop-shadow(0 10px 16px rgb(0 0 0 / 0.6));
   }
 
   @media (prefers-reduced-motion: reduce) {

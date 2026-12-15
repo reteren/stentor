@@ -35,67 +35,21 @@
     position: relative;
     display: block;
     min-width: 0;
-    color: var(--cap-text);
   }
 
   .select :global(svg) {
     position: absolute;
-    right: 9px;
+    right: 12px;
     top: 50%;
     translate: 0 -50%;
     pointer-events: none;
-    color: var(--soft);
+    color: var(--lcd-text);
   }
 
   select {
-    appearance: none;
     width: 100%;
     min-width: 0;
-    height: 32px;
-    padding: 0 30px 0 10px;
-    font: inherit;
-    font-size: 13px;
-    color: inherit;
+    padding-right: 24px;
     text-overflow: ellipsis;
-    background: var(--cap);
-    border: 1px solid var(--cap-edge);
-    border-radius: 6px;
-    transition:
-      background-color 150ms ease,
-      border-color 150ms ease;
-  }
-
-  select:hover {
-    border-color: var(--text);
-  }
-
-  option {
-    color: var(--cap-text);
-    background: var(--cap);
-  }
-
-  .quiet {
-    width: fit-content;
-    max-width: 100%;
-    color: var(--ground-text);
-  }
-
-  .quiet select {
-    field-sizing: content;
-    max-width: 100%;
-    height: 30px;
-    font-weight: 600;
-    background: transparent;
-    border-color: transparent;
-  }
-
-  .quiet select:hover,
-  .quiet select:focus-visible {
-    background: var(--hover-ground);
-    border-color: transparent;
-  }
-
-  .quiet :global(svg) {
-    color: var(--ground-soft);
   }
 </style>

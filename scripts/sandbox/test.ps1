@@ -9,7 +9,7 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 Log "== windows: $([Environment]::OSVersion.VersionString)"
 Log "audio devices: $((Get-CimInstance Win32_SoundDevice | ForEach-Object Name) -join ', ')"
 
-Start-Process "$shared\Stentor_1.0.6_x64-setup.exe" -ArgumentList '/S' -Wait
+Start-Process "$shared\Stentor_1.0.7_x64-setup.exe" -ArgumentList '/S' -Wait
 Log "== install"
 Log "exe: $(Test-Path $app)"
 Log "uninstall entry: $((Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'Stentor' } | Measure-Object).Count)"
@@ -32,7 +32,7 @@ Log "window: $((Stentors | Where-Object MainWindowTitle | ForEach-Object MainWin
 Log "autostart: $((Get-ItemProperty $run -ErrorAction SilentlyContinue).Stentor)"
 Log (Sessions)
 
-Start-Process "$shared\Stentor_1.0.6_x64-setup.exe" -ArgumentList '/S' -Wait
+Start-Process "$shared\Stentor_1.0.7_x64-setup.exe" -ArgumentList '/S' -Wait
 Start-Sleep 2
 Log "== reinstall over the running app"
 Log "processes: $((Stentors).Count), exe: $(Test-Path $app), autostart: $((Get-ItemProperty $run -ErrorAction SilentlyContinue).Stentor)"
