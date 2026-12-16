@@ -24,7 +24,9 @@ const FAST: Duration = Duration::from_millis(100);
 /// In the tray: only new sessions and lost volumes matter.
 const SLOW: Duration = Duration::from_secs(1);
 /// A program heard this recently counts as playing when the channels are put in order (D-050).
-const PLAYING_WITHIN: Duration = Duration::from_secs(5);
+const PLAYING_WITHIN: Duration = Duration::from_secs(30);
+/// While the window is open the channels move only after this long without a change from it.
+const ORDER_AFTER_TOUCH: Duration = Duration::from_secs(3);
 /// Quieter than this (about -60 dB) is silence.
 const HEARD: f32 = 0.001;
 /// How often the voice level is read while there is sound or ducking.
@@ -616,7 +618,7 @@ struct DeviceMixer {
     programs: Vec<Program>,
     refreshed: Option<Instant>,
     /// The playing programs go left at the next refresh: on the first look and each time the window
-    /// opens. While it is open the order stays, or sliders would jump away from the mouse.
+    /// opens.
     resort: bool,
 }
 
@@ -643,6 +645,9 @@ struct Engine {
     boosts_changed: Option<Instant>,
     guarded: bool,
     watched: bool,
+    /// When the window last changed something. Until a while after, the channels keep their places
+    /// so the sliders don't jump away from the mouse.
+    touched: Option<Instant>,
     ducking: Ducking,
     /// One for each voice program.
     duckers: BTreeMap<String, Ducker>,
@@ -683,6 +688,7 @@ impl Engine {
             boosts_changed: None,
             guarded: false,
             watched: false,
+            touched: None,
             ducking: ducking.sane(),
             duckers: BTreeMap::new(),
             duck: Duck::NONE,
@@ -725,6 +731,9 @@ impl Engine {
             let mut refresh = false;
             let mut moved = HashSet::new();
             for command in first.into_iter().chain(commands.try_iter()) {
+                if matches!(command, Command::Volume(..) | Command::Muted(..) | Command::Effects(..)) {
+                    self.touched = Some(Instant::now());
+                }
                 match command {
                     Command::Volume(id, volume) => {
                         if let Some(program) = self.shown_program(&id) {
@@ -1051,7 +1060,8 @@ impl Engine {
                 let _ = stream.set_restore(volume, &mut self.recovery);
             }
         }
-        if std::mem::take(&mut mixer.resort) {
+        let settled = self.touched.is_none_or(|at| at.elapsed() >= ORDER_AFTER_TOUCH);
+        if std::mem::take(&mut mixer.resort) || settled {
             playing_first(&mut mixer.programs, Program::playing);
         }
         Ok(())
