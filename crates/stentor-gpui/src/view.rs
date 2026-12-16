@@ -233,7 +233,7 @@ impl Render for Stentor {
         let shape = (f32::from(size.width), f32::from(size.height), window.scale_factor());
         if self.shot.is_none() && self.corners.1 != Some(shape) {
             if let Some(hwnd) = shot::hwnd(window) {
-                crate::shape::cut_corners(hwnd, &self.corners.0, shape.2);
+                crate::shape::follow_size(hwnd, &self.corners.0, shape.2);
                 self.corners.1 = Some(shape);
             }
         }

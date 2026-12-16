@@ -1,7 +1,10 @@
 //! The window's shape: the frame's corners are cut off diagonally, and Windows does not show what is
 //! behind a see-through GPUI window there but white. So the window itself loses those corners.
 
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND,
@@ -9,7 +12,9 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_DIFF,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, GetClientRect, GetWindowRect, SetWindowLongPtrW, GWLP_WNDPROC, WM_SIZE, WNDPROC,
+};
 
 use crate::skin::{Skin, PIXEL};
 
@@ -85,6 +90,47 @@ pub fn cut_corners(hwnd: HWND, cut: &[u32], scale: f32) {
             let _ = DeleteObject(region.into());
         }
     }
+}
+
+/// GPUI's own window procedure, the corners' cut and the scale.
+type Followed = (isize, Vec<u32>, f32);
+
+/// Per window.
+static FOLLOWED: Mutex<Option<HashMap<isize, Followed>>> = Mutex::new(None);
+
+/// Cuts the corners now and again on every change of size, as Windows reports it: while the hand drags
+/// the window's edge, GPUI draws later than Windows shows the new size, and a cut from the old size would
+/// leave the new corners white.
+pub fn follow_size(hwnd: HWND, cut: &[u32], scale: f32) {
+    cut_corners(hwnd, cut, scale);
+    let key = hwnd.0 as isize;
+    let mut followed = FOLLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    let windows = followed.get_or_insert_with(HashMap::new);
+    if let Some(entry) = windows.get_mut(&key) {
+        (entry.1, entry.2) = (cut.to_vec(), scale);
+        return;
+    }
+    let old = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, sized as *const () as isize) };
+    if old != 0 {
+        windows.insert(key, (old, cut.to_vec(), scale));
+    }
+}
+
+unsafe extern "system" fn sized(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let entry = FOLLOWED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|w| w.get(&(hwnd.0 as isize)).cloned());
+    let Some((old, cut, scale)) = entry else {
+        return LRESULT(0);
+    };
+    let proc: WNDPROC = unsafe { std::mem::transmute(old) };
+    let result = unsafe { CallWindowProcW(proc, hwnd, message, wparam, lparam) };
+    if message == WM_SIZE {
+        cut_corners(hwnd, &cut, scale);
+    }
+    result
 }
 
 unsafe fn remove(region: HRGN, x0: i32, y0: i32, x1: i32, y1: i32) {

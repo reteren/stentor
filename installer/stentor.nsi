@@ -65,6 +65,8 @@ Var musicButton
 Var musicImage
 Var launchButton
 Var launchImage
+; 1 on the last page, where NSIS has switched Cancel off.
+Var done
 
 Page custom Welcome
 Page instfiles "" Installing Installed
@@ -269,10 +271,15 @@ Function Next
   SendMessage $HWNDPARENT 0x408 1 0
 FunctionEnd
 
-; Posted: NSIS ignores a Cancel sent while it is still inside the click's callback.
+; Posted: NSIS ignores a Cancel sent while it is still inside the click's callback. On the last page
+; Cancel is off, and the cross finishes, as FINISH does.
 Function Close
   Pop $0
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i ${WM_COMMAND}, p 2, p 0)'
+  ${If} $done == 1
+    System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x408, p 1, p 0)'
+  ${Else}
+    System::Call 'user32::PostMessageW(p $HWNDPARENT, i ${WM_COMMAND}, p 2, p 0)'
+  ${EndIf}
 FunctionEnd
 
 ; The page's picture under everything, and the music and close buttons.
@@ -381,6 +388,7 @@ Function ToggleLaunch
 FunctionEnd
 
 Function Finish
+  StrCpy $done 1
   !insertmacro PAGE finish
   !insertmacro PLACE LAUNCH
   ${NSD_CreateBitmap} $1 $2 $3 $4 ""

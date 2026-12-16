@@ -505,6 +505,15 @@ impl Stentor {
                     .child(self.color(inner, skin, window, cx).mt(px(28.)))
                     .child(self.ducking(inner, skin, window, cx).mt(px(28.)))
                     .child(
+                        text(
+                            format!("Stentor {}", env!("CARGO_PKG_VERSION")),
+                            13.,
+                            16.,
+                            skin.color("skin-soft"),
+                        )
+                        .mt(px(28.)),
+                    )
+                    .child(
                         canvas(
                             |_, _, _| {},
                             move |b: Bounds<Pixels>, (), _, _| content.set(f32::from(b.size.height)),
