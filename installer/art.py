@@ -72,6 +72,16 @@ def text(canvas, words, size, color, center_x, y, k, spacing=0, left=False):
         x += cw + spacing * k
 
 
+def label(canvas, words, size, color, box, k, spacing=0):
+    """Words centred by their ink in a box: font metrics leave Silkscreen a pixel off both ways."""
+    x, y, w, h = scaled(box, k)
+    sheet = Image.new('RGBA', (w * 2, h * 2), (0, 0, 0, 0))
+    text(sheet, words, size, color, w // k, 0, k, spacing)
+    left, top, right, bottom = sheet.getchannel('A').getbbox()
+    ink = sheet.crop((left, top, right, bottom))
+    canvas.alpha_composite(ink, (x + (w - ink.width) // 2, y + (h - ink.height) // 2))
+
+
 def scaled(box, k):
     return tuple(v * k for v in box)
 
@@ -111,9 +121,11 @@ def title_button(glyph, k, color=TEXT):
     return face
 
 
-def button(im, box, label, k, lit=False):
+def button(im, box, words, k, lit=False):
     nine(im, 'button-lit' if lit else 'button', scaled(box, k), k)
-    text(im, label, 16, TEXT, box[0] + box[2] // 2, box[1] + 12, k, spacing=2)
+    # The face sits a skin pixel above the button's bottom shadow.
+    x, y, w, h = box
+    label(im, words, 16, TEXT, (x, y, w, h - 2), k, spacing=2)
 
 
 def icon(size):
@@ -155,12 +167,16 @@ def switch(on, k):
     x, y, w, h = LAUNCH
     under = finish(k).crop((x * k, y * k, (x + w) * k, (y + h) * k))
     nine(under, 'button-lit' if on else 'button', (0, 0, w * k, h * k), k)
-    text(under, 'ON' if on else 'OFF', 16, TEXT if on else OFF, w // 2, 7, k, spacing=2)
+    label(under, 'ON' if on else 'OFF', 16, TEXT if on else OFF, (0, 0, w, h - 2), k, spacing=2)
     return under
 
 
 def music(on, k):
-    return title_button(NOTE_GLYPH if on else NOTE_OFF_GLYPH, k, TEXT if on else OFF)
+    """The note button on the frame it covers: its see-through edge shows the frame, not black."""
+    x, y, w, h = MUSIC
+    under = frame(k).crop((x * k, y * k, (x + w) * k, (y + h) * k))
+    under.alpha_composite(title_button(NOTE_GLYPH if on else NOTE_OFF_GLYPH, k, TEXT if on else OFF))
+    return under
 
 
 def bmp(im, path):

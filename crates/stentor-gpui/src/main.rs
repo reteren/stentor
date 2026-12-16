@@ -25,6 +25,7 @@ mod type_;
 mod ui;
 mod undo;
 mod uninstall;
+mod update;
 mod view;
 
 use std::borrow::Cow;

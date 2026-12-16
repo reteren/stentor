@@ -88,7 +88,7 @@ fn channels_bar(handle: &gpui_kit::ScrollHandle, content: f32) -> (stentor_core:
 
 /// The horizontal scroll bar, drawn as the web window's CSS drew it: a length of steel pipe with a ribbed
 /// sleeve in a recessed track. It takes room only while the channels do not fit. The thumb drags, a press
-/// on the track pages.
+/// on the track pages, the wheel over it scrolls.
 fn scrollbar(
     handle: gpui_kit::ScrollHandle,
     content: f32,
@@ -158,6 +158,10 @@ fn scrollbar(
                 }
             }),
         )
+        .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+            cx.stop_propagation();
+            this.channels_wheel(e, cx);
+        }))
         .child(paint)
 }
 

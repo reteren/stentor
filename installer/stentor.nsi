@@ -51,6 +51,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
 !include "WinMessages.nsh"
+!include "FileFunc.nsh"
 !include "${ART}\layout.nsh"
 
 ; 1 at Windows scales below 150 %, 2 from there: the pictures stay sharp.
@@ -66,7 +67,7 @@ Var launchButton
 Var launchImage
 
 Page custom Welcome
-Page instfiles "" Installing
+Page instfiles "" Installing Installed
 Page custom Finish FinishLeave
 UninstPage uninstConfirm
 UninstPage instfiles
@@ -260,14 +261,18 @@ Function Drag
   SendMessage $HWNDPARENT ${WM_NCLBUTTONDOWN} 2 $0
 FunctionEnd
 
+; The window stops painting until the next page has its picture: Windows would paint the bare page
+; grey and white between them.
 Function Next
   Pop $0
+  LockWindow on
   SendMessage $HWNDPARENT 0x408 1 0
 FunctionEnd
 
+; Posted: NSIS ignores a Cancel sent while it is still inside the click's callback.
 Function Close
   Pop $0
-  SendMessage $HWNDPARENT ${WM_COMMAND} 2 0
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i ${WM_COMMAND}, p 2, p 0)'
 FunctionEnd
 
 ; The page's picture under everything, and the music and close buttons.
@@ -275,6 +280,7 @@ FunctionEnd
   Call HideButtons
   nsDialogs::Create 1018
   Pop $0
+  SetCtlColors $0 "" 0x140606
   !ifdef MUSIC
     !insertmacro PLACE MUSIC
     ${NSD_CreateBitmap} $1 $2 $3 $4 ""
@@ -293,6 +299,7 @@ FunctionEnd
 ; A new child window goes under the ones before it: the picture goes back under the page's buttons.
 !macro BACK
   System::Call 'user32::SetWindowPos(p $background, p 1, i 0, i 0, i 0, i 0, i 0x13)'
+  LockWindow off
 !macroend
 
 Function Welcome
@@ -318,6 +325,7 @@ Function Installing
   !endif
   Call HideButtons
   FindWindow $5 "#32770" "" $HWNDPARENT
+  SetCtlColors $5 "" 0x140606
   !insertmacro PLACE WINDOW
   System::Call 'user32::MoveWindow(p r5, i 0, i 0, i r3, i r4, i 1)'
   ${ForEach} $0 1006 1027 + 1
@@ -346,6 +354,11 @@ Function Installing
   IntOp $0 12 * $k
   IntOp $4 $4 - $0
   System::Call 'user32::SetWindowPos(p r6, p 0, i r1, i r2, i r3, i r4, i 0x24)'
+  LockWindow off
+FunctionEnd
+
+Function Installed
+  LockWindow on
 FunctionEnd
 
 Function ShowLaunch
@@ -410,6 +423,14 @@ Section "Install"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   SectionGetSize 0 $0
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
+
+  ; Stentor's own update runs this silently with /RELAUNCH: the new Stentor starts in the tray (D-048).
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RELAUNCH" $1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\${EXE}" --autostart'
+  ${EndIf}
 SectionEnd
 
 ; The settings stay, as they did with the Tauri installer.

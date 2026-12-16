@@ -27,6 +27,7 @@ windows = { workspace = true, features = [
   "Win32_Graphics_DirectWrite",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Networking_WinHttp",
   "Win32_Storage_Xps",
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",
@@ -37,6 +38,7 @@ windows = { workspace = true, features = [
 raw-window-handle = "0.6"
 serde.workspace = true
 windows-registry = "0.6"
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile.workspace = true

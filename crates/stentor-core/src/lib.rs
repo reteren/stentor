@@ -24,6 +24,7 @@ mod settings;
 mod skin;
 mod soft_clip;
 mod theme;
+mod update;
 mod volume_switch;
 
 pub use channel::{Channel, Step};
@@ -47,4 +48,5 @@ pub use settings::Settings;
 pub use skin::{Skin, MAIN_COLOR};
 pub use soft_clip::SoftClip;
 pub use theme::{Palette, Theme, ThemeColor, ThemeColors, Themes};
+pub use update::{newer_release, parse_version, Release, RELEASES};
 pub use volume_switch::{Phase, VolumeSwitch};

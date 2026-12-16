@@ -29,6 +29,7 @@ use crate::autostart::Autostart;
 use crate::model::{Backend, Model, Prefs};
 use crate::shell::{self, Shell, ShellEvent};
 use crate::skin::Skin;
+use crate::update;
 use crate::view::Stentor;
 
 /// Where the settings and the recovery file live, as in the Tauri version: an update keeps them.
@@ -51,6 +52,8 @@ pub enum Event {
     Mixer(MixerEvent),
     Master(Option<MasterState>),
     Hide,
+    /// A newer Stentor is downloaded: its installer.
+    Update(PathBuf),
 }
 
 /// For the master thread.
@@ -343,6 +346,8 @@ struct Running {
     shown: bool,
     /// Counts shows and hides, so that an old unload timer can see it is outdated.
     changes: u64,
+    /// A downloaded update waits for the window to close.
+    update: Option<PathBuf>,
 }
 
 impl Global for Running {}
@@ -383,6 +388,7 @@ pub fn start(quiet: bool, cx: &mut App) {
             None
         }
     };
+    let events_for_updates = events.clone();
     let shell_events = events.clone();
     let shell = Shell::start(move |event| drop(shell_events.try_send(Event::Shell(event))), tray_icon());
 
@@ -415,7 +421,9 @@ pub fn start(quiet: bool, cx: &mut App) {
         settings_asked: false,
         shown: false,
         changes: 0,
+        update: None,
     });
+    watch_updates(local.join("update"), events_for_updates);
     cx.spawn(async move |cx| listen(received, cx).await).detach();
     if quiet {
         cx.spawn(async move |cx| {
@@ -479,6 +487,12 @@ fn handle(event: Event, cx: &mut App) {
             }
         }
         Event::Hide => hide(cx),
+        Event::Update(installer) => {
+            cx.global_mut::<Running>().update = Some(installer);
+            if !cx.global::<Running>().shown {
+                apply_update(cx);
+            }
+        }
         Event::Master(master) => {
             let master = master.map(|mut m| {
                 // The window shows the level on the same dB scale as the programs' meters.
@@ -756,6 +770,7 @@ fn hide(cx: &mut App) {
         });
     })
     .detach();
+    apply_update(cx);
 }
 
 /// Hides the mixer when it is in front, otherwise brings it there.
@@ -810,6 +825,33 @@ fn read_master(commands: mpsc::Receiver<MasterCommand>, events: Sender<Event>) {
 }
 
 /// The app's folder inside a known Windows folder.
+/// Checks GitHub for a newer Stentor a minute after start, then twice a day (D-048). Release builds only:
+/// a build from the sources has nothing to compare with.
+fn watch_updates(folder: PathBuf, events: Sender<Event>) {
+    if cfg!(debug_assertions) || std::env::var_os("STENTOR_NO_UPDATE").is_some() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("stentor-update".into()).spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        loop {
+            if let Ok(Some(installer)) = update::fetch(&folder) {
+                let _ = events.try_send(Event::Update(installer));
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(12 * 60 * 60));
+        }
+    });
+}
+
+/// Runs a downloaded update while the window is closed: the installer ends this Stentor the usual way.
+fn apply_update(cx: &mut App) {
+    if let Some(installer) = cx.global_mut::<Running>().update.take() {
+        if let Err(problem) = update::install(&installer) {
+            cx.global::<Running>().core.borrow_mut().notice = Some(problem);
+        }
+    }
+}
+
 fn folder(variable: &str) -> PathBuf {
     std::env::var_os(variable).map(PathBuf::from).unwrap_or_default().join(IDENTIFIER)
 }
