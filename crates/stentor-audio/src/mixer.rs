@@ -23,6 +23,10 @@ use crate::{
 const FAST: Duration = Duration::from_millis(100);
 /// In the tray: only new sessions and lost volumes matter.
 const SLOW: Duration = Duration::from_secs(1);
+/// A program heard this recently counts as playing when the channels are put in order (D-050).
+const PLAYING_WITHIN: Duration = Duration::from_secs(5);
+/// Quieter than this (about -60 dB) is silence.
+const HEARD: f32 = 0.001;
 /// How often the voice level is read while there is sound or ducking.
 const LISTEN: Duration = Duration::from_millis(20);
 /// The same while the voice program is silent.
@@ -311,6 +315,9 @@ struct Program {
     problem: Option<String>,
     retry_at: Option<Instant>,
     meter: Ballistics,
+    /// When it last made a sound. An active session alone says little: Steam, Discord and many others
+    /// keep theirs active in silence.
+    heard: Option<Instant>,
 }
 
 impl Program {
@@ -332,7 +339,20 @@ impl Program {
             problem: None,
             retry_at: None,
             meter: Ballistics::default(),
+            heard: None,
         }
+    }
+
+    /// Notes whether it makes a sound now. The Windows meter reads before the volume (D-021), so a
+    /// boosted or turned down program counts too.
+    fn listen_now(&mut self) {
+        if self.sessions.iter().filter_map(|live| live.control.peak().ok()).any(|peak| peak > HEARD) {
+            self.heard = Some(Instant::now());
+        }
+    }
+
+    fn playing(&self) -> bool {
+        self.heard.is_some_and(|at| at.elapsed() < PLAYING_WITHIN)
     }
 
     fn set_duck(&mut self, duck: Duck) {
@@ -1024,6 +1044,7 @@ impl Engine {
             let program = &mut mixer.programs[index];
             program.update(own, &sessions, &self.parents, &mut self.recovery);
             program.apply(&mixer.id, &self.parents, &mut self.recovery);
+            program.listen_now();
             let volume = program.plain_volume();
             for stream in &mut program.streams {
                 // If the file cannot be written, the next refresh tries again.
@@ -1031,7 +1052,7 @@ impl Engine {
             }
         }
         if std::mem::take(&mut mixer.resort) {
-            playing_first(&mut mixer.programs, |p| p.sessions.iter().any(|s| s.info.active));
+            playing_first(&mut mixer.programs, Program::playing);
         }
         Ok(())
     }
