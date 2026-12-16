@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use stentor_core::{
-    Ballistics, Channel, Ducker, Ducking, Effects, MeterReading, Role, Step, BOOST_SESSION_VOLUME,
+    playing_first, Ballistics, Channel, Ducker, Ducking, Effects, MeterReading, Role, Step,
+    BOOST_SESSION_VOLUME,
 };
 use wasapi::{DeviceEnumerator, Direction};
 
@@ -594,11 +595,14 @@ struct DeviceMixer {
     id: String,
     programs: Vec<Program>,
     refreshed: Option<Instant>,
+    /// The playing programs go left at the next refresh: on the first look and each time the window
+    /// opens. While it is open the order stays, or sliders would jump away from the mouse.
+    resort: bool,
 }
 
 impl DeviceMixer {
     fn new(id: &str) -> Self {
-        Self { id: id.to_owned(), programs: Vec::new(), refreshed: None }
+        Self { id: id.to_owned(), programs: Vec::new(), refreshed: None, resort: true }
     }
 
     fn boosted(&self) -> bool {
@@ -737,6 +741,9 @@ impl Engine {
                         refresh = true;
                     }
                     Command::Watched(watched) => {
+                        if watched && !self.watched {
+                            self.mixers.iter_mut().for_each(|m| m.resort = true);
+                        }
                         self.watched = watched;
                         refresh = true;
                     }
@@ -963,11 +970,6 @@ impl Engine {
                 None => by_program.push((id, vec![session.clone()])),
             }
         }
-        if mixer.programs.is_empty() {
-            // On the first look the playing programs go first. Later the order
-            // never changes, or sliders would jump away from the mouse.
-            by_program.sort_by_key(|(_, list)| !list.iter().any(|s| s.active));
-        }
 
         for program in &mut mixer.programs {
             if !by_program.iter().any(|(id, _)| *id == program.id) {
@@ -1027,6 +1029,9 @@ impl Engine {
                 // If the file cannot be written, the next refresh tries again.
                 let _ = stream.set_restore(volume, &mut self.recovery);
             }
+        }
+        if std::mem::take(&mut mixer.resort) {
+            playing_first(&mut mixer.programs, |p| p.sessions.iter().any(|s| s.info.active));
         }
         Ok(())
     }
