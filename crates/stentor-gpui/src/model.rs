@@ -45,6 +45,14 @@ pub trait Backend {
     fn icon(&self, program: &str) -> Option<Vec<u8>>;
     /// Hides the mixer to the tray.
     fn hide(&mut self, model: &mut Model);
+    /// Takes the last change back; false when there is none.
+    fn undo(&mut self, _model: &mut Model) -> bool {
+        false
+    }
+    /// Takes the last undone change again; false when there is none.
+    fn redo(&mut self, _model: &mut Model) -> bool {
+        false
+    }
 }
 
 pub struct Model {

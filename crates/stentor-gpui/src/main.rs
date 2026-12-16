@@ -17,11 +17,13 @@ mod master;
 mod model;
 mod raster;
 mod settings;
+mod shape;
 mod shell;
 mod shot;
 mod skin;
 mod type_;
 mod ui;
+mod undo;
 mod uninstall;
 mod view;
 
@@ -85,7 +87,9 @@ fn run_demo(query: demo::Query) {
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| view::Stentor::new(model, Box::new(demo::Demo), window, cx))
+            cx.new(|cx| {
+                view::Stentor::new(model, Box::new(undo::Undoable::new(Box::new(demo::Demo))), window, cx)
+            })
         })
         .detach();
     });

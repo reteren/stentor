@@ -425,8 +425,11 @@ impl Stentor {
         let k = &event.keystroke;
         if k.key == "backspace" {
             typed.pop();
+        } else if k.modifiers.control || k.modifiers.alt {
+            // Ctrl+Z and the like go on to the window.
+            return;
         } else if let Some(c) = k.key_char.as_deref().filter(|c| c.chars().count() == 1) {
-            if typed.chars().count() < 7 && !k.modifiers.control && !k.modifiers.alt {
+            if typed.chars().count() < 7 {
                 typed.push_str(c);
             }
         } else {

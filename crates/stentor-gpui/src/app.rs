@@ -656,7 +656,9 @@ fn open_window(cx: &mut App) {
             }
             present(hwnd);
         }
-        cx.new(|cx| Stentor::new(model, Box::new(Engine(core)), window, cx))
+        cx.new(|cx| {
+            Stentor::new(model, Box::new(crate::undo::Undoable::new(Box::new(Engine(core)))), window, cx)
+        })
     });
     cx.global_mut::<Running>().opening = true;
     cx.spawn(async move |cx| {

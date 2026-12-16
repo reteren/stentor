@@ -198,3 +198,9 @@ Release-сборка, настройки в отдельной папке (`APPD
 - `[SOURCE]` gpui_platform_windows 0.3.0: окно с `show: false` получает своё место только в `activate`, а там `SendInput` с Alt. Без него окно открывается в размере `CW_USEDEFAULT`.
 - `[MEASURED]` Внутри `on_window_should_close` обновить то же окно нельзя (`update` молча не срабатывает): прятать надо через `cx.defer`.
 - `[SOURCE]` gpui 0.3.0: `WindowControlArea::Drag` срабатывает, если область есть где угодно в стопке под курсором, а не только сверху. Поэтому окно тянется через `start_window_move` в корне, а элементы управления останавливают нажатие (`keep_hand`).
+
+### Углы и клавиши (16.12.2026)
+
+- `[OBSERVED]` Скриншот автора: прозрачные углы рамки у окна GPUI белые, белое пятно скруглено углом Windows 11. Окно с `WindowBackgroundAppearance::Transparent` и DirectComposition, после `WS_EX_TOOLWINDOW`. Причина белого не найдена: снимки участков экрана GDI окно GPUI не показывают. Обход: форма окна (D-045), проверено `GetWindowRgn` и `PtInRegion` на своём окне.
+- `[MEASURED]` Модификаторы GPUI читает через `GetKeyState`. В тестах Ctrl из `PostMessage` не виден; виден, если присоединить поток к потоку окна (`AttachThreadInput`) и выставить `SetKeyboardState`, не отсоединяясь, пока окно не обработает клавишу. Реального ввода это не создаёт. В `play.py` команды `press` и `release`.
+- `[MEASURED]` Колесо на фейдере, Ctrl+Z: громкость как до колеса; Ctrl+Shift+Z и Ctrl+Y: снимок совпадает с окном после колеса до пикселя.

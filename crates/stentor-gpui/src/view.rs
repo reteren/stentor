@@ -80,6 +80,8 @@ pub struct Stentor {
     focus: gpui_kit::FocusHandle,
     /// Debug: a picture of the window goes here, then the program quits.
     shot: Option<PathBuf>,
+    /// The cut of the frame's corners, and the window size and scale it was last cut for.
+    corners: (Vec<u32>, Option<(f32, f32, f32)>),
 }
 
 impl Stentor {
@@ -112,6 +114,7 @@ impl Stentor {
             menu: None,
             drawer: Default::default(),
             focus: cx.focus_handle(),
+            corners: (crate::shape::corner_cut(&cx.global::<Gallery>().skin), None),
             shot,
         };
         window.focus(&this.focus, cx);
@@ -226,6 +229,14 @@ impl Render for Stentor {
         }
         let skin = cx.global::<Gallery>().skin.clone();
         let size = window.viewport_size();
+        // The snapshots compare the whole rectangle with the web window's.
+        let shape = (f32::from(size.width), f32::from(size.height), window.scale_factor());
+        if self.shot.is_none() && self.corners.1 != Some(shape) {
+            if let Some(hwnd) = shot::hwnd(window) {
+                crate::shape::cut_corners(hwnd, &self.corners.0, shape.2);
+                self.corners.1 = Some(shape);
+            }
+        }
         let low = f32::from(size.height) < LOW;
 
         let root = div()
@@ -238,6 +249,23 @@ impl Render for Stentor {
             // keeps it.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                // Ctrl+Z takes the last change back, Ctrl+Shift+Z or Ctrl+Y takes it again.
+                let k = &e.keystroke;
+                if k.modifiers.control && !k.modifiers.alt && (k.key == "z" || k.key == "y") {
+                    let again = k.key == "y" || k.modifiers.shift;
+                    let done = if again {
+                        this.backend.redo(&mut this.model)
+                    } else {
+                        this.backend.undo(&mut this.model)
+                    };
+                    if done {
+                        // What the hand held is old now.
+                        this.held = None;
+                        this.drawer.typed = None;
+                        cx.notify();
+                    }
+                    return;
+                }
                 // Esc closes the settings, unless the hotkey is listening for it.
                 if e.keystroke.key == "escape" && this.model.prefs.open && !this.model.prefs.recording {
                     this.open_settings(false, cx);

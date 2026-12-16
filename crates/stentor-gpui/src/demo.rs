@@ -9,6 +9,7 @@ use stentor_core::{Band, Color, Ducking, Effects, Role, VoiceTuning, MAIN_COLOR}
 use crate::model::{Backend, Model, Prefs};
 
 /// `STENTOR_DEMO` holds the mock's query: `settings=1`, `scene=empty`, `color=2fbf4f`, `notice=...`.
+#[derive(Default)]
 pub struct Query(HashMap<String, String>);
 
 impl Query {
