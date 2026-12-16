@@ -7,10 +7,11 @@ use crate::raster::Repeat;
 use crate::skin::{Insets, PIXEL};
 
 /// The hand pressed here works the controls and does not move the window, as `data-tauri-drag-region="false"`
-/// did in the web window. Everywhere else the window follows the hand.
+/// did in the web window. Everywhere else the window follows the hand: the window's root is a drag area, and
+/// this covers it, so Windows is not told it is the title bar here.
 pub trait KeepHand: gpui_kit::InteractiveElement + Sized {
     fn keep_hand(self) -> Self {
-        self.on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        self.occlude()
     }
 }
 

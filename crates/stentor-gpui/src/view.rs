@@ -246,8 +246,8 @@ impl Render for Stentor {
             .font_family("Silkscreen")
             .track_focus(&self.focus)
             // The web window was a drag region all over: the hand moves the window wherever no control
-            // keeps it.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            // keeps it. Windows moves it: `start_window_move` does nothing there in GPUI 0.3.
+            .window_control_area(gpui_kit::WindowControlArea::Drag)
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
                 // Ctrl+Z takes the last change back, Ctrl+Shift+Z or Ctrl+Y takes it again.
                 let k = &e.keystroke;

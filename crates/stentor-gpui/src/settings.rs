@@ -11,7 +11,7 @@ use gpui_kit::{
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
     Rgba, ScrollDelta, ScrollEvent, Stateful, StatefulInteractiveElement, Styled, Subscription, Window,
 };
-use stentor_core::{parse_hex, Color, Ducking, Hsv, KeyPress, Role, MAIN_COLOR};
+use stentor_core::{parse_hex, BarPress, Color, Ducking, Hsv, KeyPress, Role, ScrollBar, MAIN_COLOR};
 
 use crate::art::{art, Art, SHADOW};
 use crate::effects::{knob, DialHand, Scale};
@@ -49,7 +49,17 @@ pub enum Pull {
     Shade,
     Hue,
     Slider(Timing),
-    Knob { knob: Tuning, y: f32, value: f32 },
+    Knob {
+        knob: Tuning,
+        y: f32,
+        value: f32,
+    },
+    /// The scroll bar's thumb, taken at `y` with the aside scrolled by `from`.
+    Bar {
+        y: f32,
+        from: f32,
+        rate: f32,
+    },
 }
 
 /// The three sliders under the ducking list.
@@ -351,6 +361,7 @@ impl Stentor {
                 let next = ((next / step).round() * step).clamp(min, max);
                 self.tune(|d| knob.set(d, next), false, cx);
             }
+            Pull::Bar { y, from, rate } => self.scroll_drawer(from + (f32::from(position.y) - y) * rate, cx),
         }
     }
 
@@ -361,6 +372,7 @@ impl Stentor {
         };
         match pull {
             Pull::Shade | Pull::Hue => self.send_color(true, cx),
+            Pull::Bar { .. } => cx.notify(),
             Pull::Slider(_) | Pull::Knob { .. } => {
                 let ducking = self.model.prefs.ducking.clone();
                 self.drawer.settle += 1;
@@ -542,16 +554,22 @@ impl Stentor {
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    // A press on the track pages the content, as Chromium does.
-                    let view = this.drawer.view;
-                    let top = f32::from(e.position.y) - (TOP + FRAME);
-                    let length = (view * view / this.drawer.content.get().max(1.)).round().max(BAR);
-                    let at = thumb_at(this.drawer.scrolled, this.drawer.content.get(), view, length);
-                    let page = view * 0.875;
-                    if top < at {
-                        this.scroll_drawer(this.drawer.scrolled - page, cx);
-                    } else if top > at + length {
-                        this.scroll_drawer(this.drawer.scrolled + page, cx);
+                    // The thumb drags, a press on the track pages the content, as Chromium does.
+                    let bar = ScrollBar {
+                        view: this.drawer.view,
+                        content: this.drawer.content.get(),
+                        scrolled: this.drawer.scrolled,
+                        min: BAR,
+                    };
+                    if !bar.shows() {
+                        return;
+                    }
+                    let y = f32::from(e.position.y);
+                    match bar.press(y - (TOP + FRAME)) {
+                        BarPress::Thumb => {
+                            this.drawer.pull = Some(Pull::Bar { y, from: bar.scrolled, rate: bar.rate() });
+                        }
+                        BarPress::Page(to) => this.scroll_drawer(to, cx),
                     }
                 }),
             )
@@ -575,8 +593,8 @@ impl Stentor {
                         if content <= h + 0.5 {
                             return;
                         }
-                        let length = (h * h / content).round().max(BAR);
-                        let at = y0 + thumb_at(scrolled, content, h, length);
+                        let bar = ScrollBar { view: h, content, scrolled, min: BAR };
+                        let (length, at) = (bar.length(), y0 + bar.at());
                         let bands = [0x4e4a46, 0x87827d, 0xd3cfcb, 0x87827d, 0x605e59, 0x3d3a37, 0x282221];
                         for (i, band) in bands.iter().enumerate() {
                             let w = if i == bands.len() - 1 { BAR - 12. } else { 2. };
@@ -1177,14 +1195,6 @@ fn range(x: f32, skin: &Skin) -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full()
-}
-
-/// Where the thumb of a scroll bar starts down its track.
-fn thumb_at(scrolled: f32, content: f32, view: f32, length: f32) -> f32 {
-    if content <= view {
-        return 0.;
-    }
-    (scrolled / (content - view) * (view - length)).round()
 }
 
 /// A section: its heading in spaced capitals over a dark line.

@@ -85,11 +85,14 @@ struct Held {
     until: Option<Instant>,
 }
 
-/// Dragging the empty parts of the channels scrolls them, like a hand on a long desk.
+/// Dragging the empty parts of the channels scrolls them, like a hand on a long desk; dragging the scroll
+/// bar's thumb scrolls them the other way, faster.
 struct Pan {
     x: f32,
     left: f32,
     moved: bool,
+    /// Pixels of scroll for a pixel of the hand's move.
+    rate: f32,
 }
 
 #[derive(Default)]
@@ -446,7 +449,7 @@ impl Stentor {
                 return;
             }
             pan.moved = true;
-            let left = pan.left - by;
+            let left = pan.left + by * pan.rate;
             let offset = self.channels.offset();
             let max = f32::from(self.channels.max_offset().x).abs();
             self.channels.set_offset(gpui_kit::point(px(-left.clamp(0., max)), offset.y));
@@ -470,8 +473,33 @@ impl Stentor {
     }
 
     pub fn pan_down(&mut self, position: Point<Pixels>) {
-        self.hand.pan =
-            Some(Pan { x: f32::from(position.x), left: -f32::from(self.channels.offset().x), moved: false });
+        self.hand.pan = Some(Pan {
+            x: f32::from(position.x),
+            left: -f32::from(self.channels.offset().x),
+            moved: false,
+            rate: -1.,
+        });
+    }
+
+    /// A press on the channels' scroll bar: the thumb is taken, the track pages, as in Chromium.
+    pub fn bar_down(
+        &mut self,
+        position: Point<Pixels>,
+        bar: stentor_core::ScrollBar,
+        x0: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let x = f32::from(position.x);
+        match bar.press(x - x0) {
+            stentor_core::BarPress::Thumb => {
+                self.hand.pan = Some(Pan { x, left: bar.scrolled, moved: true, rate: bar.rate() });
+            }
+            stentor_core::BarPress::Page(to) => {
+                let offset = self.channels.offset();
+                self.channels.set_offset(gpui_kit::point(px(-to), offset.y));
+            }
+        }
+        cx.notify();
     }
 
     /// The wheel over a fader. Returns whether the fader took it.

@@ -12,6 +12,6 @@ Needs Rust 1.100 or newer (MSVC). The window is drawn with GPUI.
 cargo run -p stentor-gpui
 ```
 
-Installer: `cargo build --release -p stentor-gpui`, then `makensis /DVERSION=x.y.z installer\stentor.nsi` (NSIS 3).
+Installer: `cargo build --release -p stentor-gpui`, then `python installer/build.py` (NSIS 3 and Pillow). The installer music is "melodie" by dreamloader.
 
 Documentation in `docs/` and `ROADMAP.md` is in Russian.

@@ -71,16 +71,35 @@ pub fn channels(this: &Stentor, skin: &Skin, cx: &mut Context<Stentor>) -> impl 
         .mt(px(-4.))
         .mx(px(-SIDE))
         .child(row)
-        .child(scrollbar(handle, content, skin))
+        .child(scrollbar(handle, content, skin, cx))
+}
+
+/// The bar over the channels' visible width.
+fn channels_bar(handle: &gpui_kit::ScrollHandle, content: f32) -> (stentor_core::ScrollBar, f32) {
+    let bounds = handle.bounds();
+    let bar = stentor_core::ScrollBar {
+        view: f32::from(bounds.size.width),
+        content,
+        scrolled: -f32::from(handle.offset().x),
+        min: BAR,
+    };
+    (bar, f32::from(bounds.origin.x))
 }
 
 /// The horizontal scroll bar, drawn as the web window's CSS drew it: a length of steel pipe with a ribbed
-/// sleeve in a recessed track. It takes room only while the channels do not fit.
-fn scrollbar(handle: gpui_kit::ScrollHandle, content: f32, skin: &Skin) -> impl IntoElement {
+/// sleeve in a recessed track. It takes room only while the channels do not fit. The thumb drags, a press
+/// on the track pages.
+fn scrollbar(
+    handle: gpui_kit::ScrollHandle,
+    content: f32,
+    skin: &Skin,
+    cx: &mut Context<Stentor>,
+) -> impl IntoElement {
     let track = skin.color("track");
     let dark = skin.color("track-dark");
     let light = skin.color("track-light");
-    canvas(
+    let pressed = handle.clone();
+    let paint = canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, (), window: &mut Window, _| {
             let width = f32::from(bounds.size.width);
@@ -98,10 +117,10 @@ fn scrollbar(handle: gpui_kit::ScrollHandle, content: f32, skin: &Skin) -> impl 
             rect(window, x0, y0, width, 2., dark.into());
             rect(window, x0, y0, 2., BAR, dark.into());
             // Thumb.
-            let scrolled = -f32::from(handle.offset().x);
-            let length = (width * width / content).round().max(BAR);
-            let travel = width - length;
-            let at = x0 + if content > width { (scrolled / (content - width) * travel).round() } else { 0. };
+            let (bar, _) = channels_bar(&handle, content);
+            let bar = stentor_core::ScrollBar { view: width, ..bar };
+            let length = bar.length();
+            let at = x0 + bar.at();
             let bands = [0x4e4a46, 0x87827d, 0xd3cfcb, 0x87827d, 0x605e59, 0x3d3a37, 0x282221];
             for (i, band) in bands.iter().enumerate() {
                 let h = if i == bands.len() - 1 { BAR - 12. } else { 2. };
@@ -123,9 +142,23 @@ fn scrollbar(handle: gpui_kit::ScrollHandle, content: f32, skin: &Skin) -> impl 
             rect(window, at + length - 2., y0, 2., BAR, edge);
         },
     )
-    .flex_none()
-    .w_full()
-    .h(px(if content > 0. { BAR } else { 0. }))
+    .size_full();
+    div()
+        .id("channels-bar")
+        .flex_none()
+        .w_full()
+        .h(px(if content > 0. { BAR } else { 0. }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let (bar, x0) = channels_bar(&pressed, content);
+                if bar.shows() {
+                    this.bar_down(e.position, bar, x0, cx);
+                }
+            }),
+        )
+        .child(paint)
 }
 
 fn strip(
