@@ -24,6 +24,8 @@ pub struct Settings {
     /// Starting with Windows was turned on once. From then on Windows keeps the
     /// answer and the user decides.
     pub autostart_decided: bool,
+    /// The window's size in percent; `None` fits it to the screen (`zoom::fit`).
+    pub zoom: Option<u16>,
 }
 
 impl Default for Settings {
@@ -37,6 +39,7 @@ impl Default for Settings {
             color: MAIN_COLOR,
             themes: Themes::default(),
             autostart_decided: false,
+            zoom: None,
         }
     }
 }

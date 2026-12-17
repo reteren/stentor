@@ -59,6 +59,9 @@ pub fn effects(this: &Stentor, skin: &Skin, cx: &mut Context<Stentor>) -> impl I
         )
 }
 
+/// The widest the name above the equalizer gets: the ON and RESET buttons stay beside it.
+const MAX_NAME: f32 = 300.;
+
 /// What a knob of the effects does with the hand.
 fn dial_hand(this: &Stentor, dial: Dial, cx: &mut Context<Stentor>) -> DialHand {
     let target = Target::Dial(dial);
@@ -261,10 +264,18 @@ fn equalizer(
                 .items_center()
                 .gap(px(6.))
                 .child(
+                    // A long name ends in dots: it must not push the equalizer past the frame.
                     framed("lcd-bezel", "lcd-bezel", Pad::sym(0., 4.))
                         .min_w(px(120.))
+                        .max_w(px(MAX_NAME))
                         .h(px(26.))
-                        .child(text(name, 16., 14., skin.color("lcd-text"))),
+                        .overflow_hidden()
+                        .child(
+                            text(name, 16., 14., skin.color("lcd-text"))
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis(),
+                        ),
                 )
                 .child(
                     skin_button("ON", if on { "button-lit" } else { "button" }, on, skin)

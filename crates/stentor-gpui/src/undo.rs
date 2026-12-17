@@ -18,6 +18,7 @@ enum Key {
     Autostart,
     Ducking,
     Color,
+    Zoom,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +30,7 @@ enum Value {
     Device(Option<String>),
     Ducking(Box<Ducking>),
     Color(Color),
+    Zoom(Option<u16>),
 }
 
 /// A backend that remembers. Changes made by undo and redo are not remembered again.
@@ -60,6 +62,7 @@ impl Undoable {
             (Key::Autostart, Value::On(on)) => inner.set_autostart(model, on),
             (Key::Ducking, Value::Ducking(ducking)) => inner.set_ducking(model, *ducking, true),
             (Key::Color, Value::Color(color)) => inner.set_color(model, color, true),
+            (Key::Zoom, Value::Zoom(zoom)) => inner.set_zoom(model, zoom),
             _ => {}
         }
     }
@@ -126,6 +129,11 @@ impl Backend for Undoable {
     fn set_color(&mut self, model: &mut Model, color: Color, last: bool) {
         self.remember(Key::Color, Some(Value::Color(model.prefs.color)), Value::Color(color));
         self.inner.set_color(model, color, last);
+    }
+
+    fn set_zoom(&mut self, model: &mut Model, zoom: Option<u16>) {
+        self.remember(Key::Zoom, Some(Value::Zoom(model.prefs.zoom)), Value::Zoom(zoom));
+        self.inner.set_zoom(model, zoom);
     }
 
     fn open_settings(&mut self, model: &mut Model, open: bool) {

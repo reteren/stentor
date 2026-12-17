@@ -82,6 +82,8 @@ pub struct Stentor {
     shot: Option<PathBuf>,
     /// The cut of the frame's corners, and the window size and scale it was last cut for.
     corners: (Vec<u32>, Option<(f32, f32, f32)>),
+    /// The window's size the window was last asked to take.
+    zoom: Option<Option<u16>>,
 }
 
 impl Stentor {
@@ -115,6 +117,7 @@ impl Stentor {
             drawer: Default::default(),
             focus: cx.focus_handle(),
             corners: (crate::shape::corner_cut(&cx.global::<Gallery>().skin), None),
+            zoom: None,
             shot,
         };
         window.focus(&this.focus, cx);
@@ -235,6 +238,13 @@ impl Render for Stentor {
             if let Some(hwnd) = shot::hwnd(window) {
                 crate::shape::follow_size(hwnd, &self.corners.0, shape.2);
                 self.corners.1 = Some(shape);
+            }
+        }
+        if self.zoom != Some(self.model.prefs.zoom) {
+            if let Some(hwnd) = shot::hwnd(window) {
+                crate::zoom::choose(self.model.prefs.zoom);
+                crate::zoom::refresh(hwnd);
+                self.zoom = Some(self.model.prefs.zoom);
             }
         }
         let low = f32::from(size.height) < LOW;

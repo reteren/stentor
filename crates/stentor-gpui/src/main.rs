@@ -27,6 +27,7 @@ mod undo;
 mod uninstall;
 mod update;
 mod view;
+mod zoom;
 
 use std::borrow::Cow;
 
@@ -77,6 +78,7 @@ fn run_demo(query: demo::Query) {
         gpui_kit::init(cx);
         cx.text_system().add_fonts(vec![Cow::Borrowed(FONT)]).expect("Silkscreen is part of the exe");
         let model = demo::model(&query);
+        let zoom = model.prefs.zoom;
         cx.set_global(Gallery::new(Skin::new(model.prefs.color)));
         let bounds = Bounds::centered(None, size(px(1040.), px(900.)), cx);
         let options = WindowOptions {
@@ -87,7 +89,12 @@ fn run_demo(query: demo::Query) {
             app_id: Some(app::IDENTIFIER.into()),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            // `zoom=85` shows the window at that size; without it, as drawn, for the snapshots.
+            if let (Some(zoom), Some(hwnd)) = (zoom, shot::hwnd(window)) {
+                crate::zoom::choose(Some(zoom));
+                crate::zoom::follow(hwnd, false);
+            }
             cx.new(|cx| {
                 view::Stentor::new(model, Box::new(undo::Undoable::new(Box::new(demo::Demo))), window, cx)
             })

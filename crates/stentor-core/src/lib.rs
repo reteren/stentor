@@ -27,6 +27,7 @@ mod soft_clip;
 mod theme;
 mod update;
 mod volume_switch;
+pub mod zoom;
 
 pub use channel::{Channel, Step};
 pub use color::Color;

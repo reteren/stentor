@@ -22,6 +22,8 @@ pub struct Prefs {
     pub role_names: BTreeMap<String, String>,
     /// The main color of the skin.
     pub color: Color,
+    /// The window's size in percent; `None` fits it to the screen.
+    pub zoom: Option<u16>,
 }
 
 /// Where the window's changes go: the real engine, or the demo of the debug build.
@@ -38,6 +40,7 @@ pub trait Backend {
     fn set_hotkey(&mut self, model: &mut Model, press: stentor_core::KeyPress);
     fn set_ducking(&mut self, model: &mut Model, ducking: Ducking, last: bool);
     fn set_color(&mut self, model: &mut Model, color: Color, last: bool);
+    fn set_zoom(&mut self, model: &mut Model, zoom: Option<u16>);
     fn open_settings(&mut self, model: &mut Model, open: bool);
     /// The equalizer's curve in dB at `points` frequencies, 20 Hz to 20 kHz on the log scale.
     fn eq_curve(&self, effects: &Effects, points: usize) -> Vec<f32>;

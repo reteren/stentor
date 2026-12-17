@@ -122,6 +122,7 @@ impl Core {
             role_names: ducking.roles.keys().map(|id| (id.clone(), program_name(Path::new(id)))).collect(),
             ducking,
             color: self.settings.color,
+            zoom: self.settings.zoom,
         }
     }
 
@@ -313,6 +314,13 @@ impl Backend for Engine {
         core.keep(last, |s| s.color = color);
         model.notice = core.notice.clone();
         model.prefs.color = color;
+    }
+
+    fn set_zoom(&mut self, model: &mut Model, zoom: Option<u16>) {
+        let mut core = self.0.borrow_mut();
+        core.keep(true, |s| s.zoom = zoom);
+        model.notice = core.notice.clone();
+        model.prefs.zoom = zoom;
     }
 
     fn open_settings(&mut self, model: &mut Model, open: bool) {
@@ -668,7 +676,9 @@ fn open_window(cx: &mut App) {
                     }
                 }
             }
-            present(hwnd);
+            // Shown once it has the size the user chose or the screen allows.
+            crate::zoom::choose(model.prefs.zoom);
+            crate::zoom::follow(hwnd, true);
         }
         cx.new(|cx| {
             Stentor::new(model, Box::new(crate::undo::Undoable::new(Box::new(Engine(core)))), window, cx)
@@ -708,7 +718,7 @@ fn open_window(cx: &mut App) {
     .detach();
 }
 
-fn present(hwnd: HWND) {
+pub fn present(hwnd: HWND) {
     unsafe {
         let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
         let _ = SetForegroundWindow(hwnd);
@@ -717,6 +727,8 @@ fn present(hwnd: HWND) {
 
 /// Hides the mixer to the tray. Its window goes a minute later.
 fn hide(cx: &mut App) {
+    // A window still opening is not shown when it gets its size.
+    crate::zoom::keep_hidden();
     let app = cx.global_mut::<Running>();
     app.changes += 1;
     app.shown = false;

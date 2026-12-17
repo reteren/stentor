@@ -724,6 +724,76 @@ impl Stentor {
                         cx.notify();
                     })),
             )
+            .child(self.window_size(inner, skin, window, cx))
+    }
+
+    /// The size of the whole window: − and + in steps, or AUTO to fit it to the screen.
+    fn window_size(&self, inner: f32, skin: &Skin, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        use stentor_core::zoom;
+        let chosen = self.model.prefs.zoom;
+        let now = crate::zoom::percent(crate::shot::hwnd(window));
+        let shown = match chosen {
+            None => format!("Auto {now}%"),
+            Some(p) => format!("{p}%"),
+        };
+        let (smaller, larger) = (zoom::step(now, false), zoom::step(now, true));
+        div()
+            .mt(px(18.))
+            .child(text("Window size", 13., 16., skin.color("text")).mb(px(6.)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(self.zoom_button(
+                        "zoom-down",
+                        "-",
+                        (now > zoom::MIN).then_some(Some(smaller)),
+                        skin,
+                        cx,
+                    ))
+                    .child(
+                        lcd_box("zoom", shown, skin.color("lcd-text"), false, skin)
+                            .flex_1()
+                            .min_w_0()
+                            .cursor_default(),
+                    )
+                    .child(self.zoom_button(
+                        "zoom-up",
+                        "+",
+                        (now < zoom::MAX).then_some(Some(larger)),
+                        skin,
+                        cx,
+                    ))
+                    .child(self.zoom_button("zoom-auto", "Auto", chosen.is_some().then_some(None), skin, cx)),
+            )
+            .child(para(
+                window,
+                "Auto fits the mixer to the screen, up to 100 %.",
+                inner,
+                skin.color("skin-soft"),
+            ))
+    }
+
+    /// A button of the window's size that sets it `to`; faded when there is nowhere to go.
+    fn zoom_button(
+        &self,
+        id: &'static str,
+        words: &str,
+        to: Option<Option<u16>>,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        settings_button(id, words, to.is_none(), self.hovered == Some(id), skin)
+            .min_w(px(30.))
+            .justify_center()
+            .on_hover(cx.listener(move |this, on: &bool, _, cx| this.hover(id, *on, cx)))
+            .when_some(to, |e, zoom| {
+                e.on_click(cx.listener(move |this, _, _, cx| {
+                    this.backend.set_zoom(&mut this.model, zoom);
+                    cx.notify();
+                }))
+            })
     }
 
     fn color(&self, inner: f32, skin: &Skin, window: &mut Window, cx: &mut Context<Self>) -> Div {

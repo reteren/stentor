@@ -8,7 +8,7 @@ use stentor_core::{Band, Color, Ducking, Effects, Role, VoiceTuning, MAIN_COLOR}
 
 use crate::model::{Backend, Model, Prefs};
 
-/// `STENTOR_DEMO` holds the mock's query: `settings=1`, `scene=empty`, `color=2fbf4f`, `notice=...`.
+/// `STENTOR_DEMO` holds the mock's query: `settings=1`, `scene=empty` (or `one`, `long`), `color=2fbf4f`, `notice=...`, `zoom=85`.
 #[derive(Default)]
 pub struct Query(HashMap<String, String>);
 
@@ -45,6 +45,11 @@ pub fn model(query: &Query) -> Model {
     let programs = match scene {
         "empty" => Vec::new(),
         "one" => vec![program("spotify", "Spotify", 0.8)],
+        // A name longer than the box above the equalizer.
+        "long" => vec![
+            program("audiodg", "Windows Audio Device Graph Isolation", 1.0),
+            program("spotify", "Spotify", 0.8),
+        ],
         _ => vec![
             ProgramState { level: 0.19, ..program("spotify", "Spotify", 0.62) },
             program("discord", "Discord", 1.0),
@@ -98,6 +103,7 @@ pub fn model(query: &Query) -> Model {
             ducking,
             role_names: BTreeMap::from([(discord, "Discord".into()), (spotify, "Spotify".into())]),
             color,
+            zoom: query.get("zoom").and_then(|z| z.parse().ok()),
         },
     }
 }
@@ -158,6 +164,10 @@ impl Backend for Demo {
 
     fn set_color(&mut self, model: &mut Model, color: Color, _last: bool) {
         model.prefs.color = color;
+    }
+
+    fn set_zoom(&mut self, model: &mut Model, zoom: Option<u16>) {
+        model.prefs.zoom = zoom;
     }
 
     fn open_settings(&mut self, model: &mut Model, open: bool) {
