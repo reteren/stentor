@@ -29,6 +29,7 @@ def main():
     if not (ROOT / 'target/release/stentor.exe').exists():
         sys.exit('build the program first: cargo build --release -p stentor-gpui')
     subprocess.run([sys.executable, str(HERE / 'art.py'), str(HERE / 'build/art'), version, CREDIT], check=True)
+    (ROOT / 'release').mkdir(exist_ok=True)
     subprocess.run([makensis(), '/V2', f'/DVERSION={version}', str(HERE / 'stentor.nsi')], check=True)
     print(ROOT / f'release/Stentor_{version}_x64-setup.exe')
 

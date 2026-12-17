@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-ff3a2a?style=flat-square&labelColor=0d1117">
+  <img alt="version 1.0.1" src="https://img.shields.io/badge/version-1.0.1-ff3a2a?style=flat-square&labelColor=0d1117">
   <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11-ff3a2a?style=flat-square&labelColor=0d1117">
   <img alt="Rust GPUI" src="https://img.shields.io/badge/Rust-GPUI-ff3a2a?style=flat-square&labelColor=0d1117">
   <img alt="volume 0 to 200 %" src="https://img.shields.io/badge/volume-0%E2%80%93200%25-ff3a2a?style=flat-square&labelColor=0d1117">
